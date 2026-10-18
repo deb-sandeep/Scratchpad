@@ -27,7 +27,9 @@ import java.util.stream.Collectors;
  * Settings (baseline attendance, target, end date, weekly offs) are read from
  * {@code ~/.attendance/attendance.properties}. School off days are read from
  * {@code ~/.attendance/holidays.txt} and days on which attendance is mandatory
- * (exams etc.) from {@code ~/.attendance/mandatory.txt}. Any file that is
+ * (exams etc.) from {@code ~/.attendance/mandatory.txt}. Special school days
+ * (e.g. a working Saturday) are read from {@code ~/.attendance/special.txt}
+ * and are treated as school days. Any file that is
  * absent (e.g. on a fresh install) is bootstrapped from the copy bundled under
  * {@link #BOOTSTRAP_RESOURCE_DIR}.
  */
@@ -40,6 +42,7 @@ public class AttendanceConfig {
     public static final File CONFIG_FILE = new File( APP_DIR, "attendance.properties" ) ;
     public static final File HOLIDAYS_FILE = new File( APP_DIR, "holidays.txt" ) ;
     public static final File MANDATORY_FILE = new File( APP_DIR, "mandatory.txt" ) ;
+    public static final File SPECIAL_FILE = new File( APP_DIR, "special.txt" ) ;
 
     /** Classpath folder holding the initial versions of the config files. */
     public static final String BOOTSTRAP_RESOURCE_DIR = "/attendance/bootstrap/" ;
@@ -78,13 +81,17 @@ public class AttendanceConfig {
     @Setter( lombok.AccessLevel.NONE )
     private Map<LocalDate, String> mandatoryDays = new TreeMap<>() ;
 
+    @Setter( lombok.AccessLevel.NONE )
+    private Map<LocalDate, String> specialDays = new TreeMap<>() ;
+
     /** Bootstraps any absent file from the bundled copy, then parses them. */
     public void load() throws IOException, ConfigException {
         APP_DIR.mkdirs() ;
         bootstrapIfAbsent( CONFIG_FILE ) ;
         bootstrapIfAbsent( HOLIDAYS_FILE ) ;
         bootstrapIfAbsent( MANDATORY_FILE ) ;
-        parse( readConfigText(), readHolidaysText(), readMandatoryText() ) ;
+        bootstrapIfAbsent( SPECIAL_FILE ) ;
+        parse( readConfigText(), readHolidaysText(), readMandatoryText(), readSpecialText() ) ;
     }
 
     private static void bootstrapIfAbsent( File file ) throws IOException {
@@ -111,26 +118,34 @@ public class AttendanceConfig {
         return Files.readString( MANDATORY_FILE.toPath(), StandardCharsets.UTF_8 ) ;
     }
 
+    public static String readSpecialText() throws IOException {
+        return Files.readString( SPECIAL_FILE.toPath(), StandardCharsets.UTF_8 ) ;
+    }
+
     /** Validates the given raw file contents without touching any state. */
-    public static void validate( String configText, String holidaysText, String mandatoryText )
+    public static void validate( String configText, String holidaysText, String mandatoryText,
+                                 String specialText )
             throws ConfigException {
-        new AttendanceConfig().parse( configText, holidaysText, mandatoryText ) ;
+        new AttendanceConfig().parse( configText, holidaysText, mandatoryText, specialText ) ;
     }
 
     /** Writes the raw texts to the config files. Callers must validate first. */
-    public static void writeRaw( String configText, String holidaysText, String mandatoryText )
+    public static void writeRaw( String configText, String holidaysText, String mandatoryText,
+                                 String specialText )
             throws IOException {
         APP_DIR.mkdirs() ;
         Files.writeString( CONFIG_FILE.toPath(), configText, StandardCharsets.UTF_8 ) ;
         Files.writeString( HOLIDAYS_FILE.toPath(), holidaysText, StandardCharsets.UTF_8 ) ;
         Files.writeString( MANDATORY_FILE.toPath(), mandatoryText, StandardCharsets.UTF_8 ) ;
+        Files.writeString( SPECIAL_FILE.toPath(), specialText, StandardCharsets.UTF_8 ) ;
     }
 
     /**
-     * Parses both texts. Fields are updated only if no errors are found;
+     * Parses all texts. Fields are updated only if no errors are found;
      * otherwise a {@link ConfigException} listing all problems is thrown.
      */
-    private void parse( String configText, String holidaysText, String mandatoryText )
+    private void parse( String configText, String holidaysText, String mandatoryText,
+                        String specialText )
             throws ConfigException {
         List<String> errors = new ArrayList<>() ;
 
@@ -178,12 +193,9 @@ public class AttendanceConfig {
 
         Map<LocalDate, String> hols = parseDateFile( holidaysText, HOLIDAYS_FILE.getName(), "Holiday", errors ) ;
         Map<LocalDate, String> mand = parseDateFile( mandatoryText, MANDATORY_FILE.getName(), "Mandatory", errors ) ;
-        for( LocalDate d : mand.keySet() ) {
-            if( hols.containsKey( d ) ) {
-                errors.add( MANDATORY_FILE.getName() + ": " + d + " (" + mand.get( d ) +
-                            ") is also a holiday in " + HOLIDAYS_FILE.getName() + " (" + hols.get( d ) + ")" ) ;
-            }
-        }
+        Map<LocalDate, String> spcl = parseDateFile( specialText, SPECIAL_FILE.getName(), "Special day", errors ) ;
+        checkOverlap( spcl, SPECIAL_FILE, hols, "a holiday", HOLIDAYS_FILE, errors ) ;
+        checkOverlap( spcl, SPECIAL_FILE, mand, "a mandatory day", MANDATORY_FILE, errors ) ;
 
         if( !errors.isEmpty() ) {
             throw new ConfigException( errors ) ;
@@ -196,6 +208,18 @@ public class AttendanceConfig {
         weeklyOffs  = offs ;
         holidays    = hols ;
         mandatoryDays = mand ;
+        specialDays = spcl ;
+    }
+
+    private static void checkOverlap( Map<LocalDate, String> days, File file,
+                                      Map<LocalDate, String> others, String otherKind, File otherFile,
+                                      List<String> errors ) {
+        for( LocalDate d : days.keySet() ) {
+            if( others.containsKey( d ) ) {
+                errors.add( file.getName() + ": " + d + " (" + days.get( d ) + ") is also " + otherKind +
+                            " in " + otherFile.getName() + " (" + others.get( d ) + ")" ) ;
+            }
+        }
     }
 
     private static String required( Properties p, String key, List<String> errors ) {
@@ -329,6 +353,10 @@ public class AttendanceConfig {
 
     public Map<LocalDate, String> getMandatoryDays() {
         return Collections.unmodifiableMap( mandatoryDays ) ;
+    }
+
+    public Map<LocalDate, String> getSpecialDays() {
+        return Collections.unmodifiableMap( specialDays ) ;
     }
 
     public Map<LocalDate, String> getHolidays() {

@@ -1,0 +1,9 @@
+# Special school days (e.g. a working Saturday, compensatory working day)
+# These are treated as school days, even if they fall on a weekly off day.
+# Unlike mandatory days, a leave may be taken on a special day.
+# Format (same as holidays.txt):
+#   yyyy-MM-dd               Description
+#   yyyy-MM-dd..yyyy-MM-dd   Description   (inclusive range)
+#
+# Example:
+#   2026-11-14               Working Saturday (compensating Diwali)

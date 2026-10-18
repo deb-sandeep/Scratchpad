@@ -83,6 +83,7 @@ public class AttendanceModel {
 
     public boolean isDefaultOff( LocalDate d ) {
         if( config.getMandatoryDays().containsKey( d ) ) return false ;
+        if( config.getSpecialDays().containsKey( d ) ) return false ;
         return config.getWeeklyOffs().contains( d.getDayOfWeek() ) ||
                config.getHolidays().containsKey( d ) ;
     }
@@ -96,18 +97,38 @@ public class AttendanceModel {
     }
 
     /**
+     * True for a mandatory day that would otherwise be off (weekly off or
+     * holiday) and is hence turned into a working day.
+     */
+    public boolean isMandatoryOverride( LocalDate d ) {
+        return config.getMandatoryDays().containsKey( d ) &&
+               ( config.getWeeklyOffs().contains( d.getDayOfWeek() ) ||
+                 config.getHolidays().containsKey( d ) ) ;
+    }
+
+    public String getSpecialName( LocalDate d ) {
+        return config.getSpecialDays().get( d ) ;
+    }
+
+    /**
      * Human readable explanation of why a day is a leave, an off day, a
-     * mandatory day or a regular school day. The first line is the headline.
+     * mandatory day, a special school day or a regular school day. The first line is the headline.
      */
     public List<String> getReasons( LocalDate d ) {
         List<String> reasons = new ArrayList<>() ;
         String holiday   = getHolidayName( d ) ;
         String mandatory = getMandatoryName( d ) ;
+        String special   = getSpecialName( d ) ;
         boolean weeklyOff = config.getWeeklyOffs().contains( d.getDayOfWeek() ) ;
         String dow = d.getDayOfWeek().getDisplayName( TextStyle.FULL, Locale.ENGLISH ) ;
 
         String normally ;
-        if( mandatory != null ) normally = "Mandatory: " + mandatory + ( weeklyOff ? " (on a " + dow + ")" : "" ) ;
+        if( mandatory != null ) {
+            normally = "Mandatory: " + mandatory ;
+            if( holiday != null ) normally += " (overrides holiday: " + holiday + ")" ;
+            else if( weeklyOff ) normally += " (on a " + dow + ")" ;
+        }
+        else if( special != null ) normally = "Special school day: " + special + ( weeklyOff ? " (on a " + dow + ")" : "" ) ;
         else if( holiday != null ) normally = "Holiday: " + holiday ;
         else if( weeklyOff ) normally = "Weekly off (" + dow + ")" ;
         else normally = "School day" ;

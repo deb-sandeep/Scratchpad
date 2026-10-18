@@ -25,8 +25,8 @@ import java.awt.event.WindowEvent;
 import java.io.IOException;
 
 /**
- * Raw text editor for attendance.properties, holidays.txt and mandatory.txt. The edited
- * texts are validated as you type; Save is enabled only when both are valid,
+ * Raw text editor for attendance.properties, holidays.txt, mandatory.txt and special.txt.
+ * The edited texts are validated as you type; Save is enabled only when all are valid,
  * and writes the files and then reloads the app.
  */
 public class ConfigEditorDialog extends JDialog {
@@ -39,6 +39,7 @@ public class ConfigEditorDialog extends JDialog {
     private final JTextArea configArea   = createEditor() ;
     private final JTextArea holidaysArea = createEditor() ;
     private final JTextArea mandatoryArea = createEditor() ;
+    private final JTextArea specialArea  = createEditor() ;
     private final JTextArea statusArea   = new JTextArea( 5, 60 ) ;
     private final JButton saveBtn        = new JButton( "Save & Reload" ) ;
     private final Timer validateTimer    = new Timer( 300, e -> validateTexts() ) ;
@@ -54,6 +55,7 @@ public class ConfigEditorDialog extends JDialog {
         tabs.addTab( AttendanceConfig.CONFIG_FILE.getName(), new JScrollPane( configArea ) ) ;
         tabs.addTab( AttendanceConfig.HOLIDAYS_FILE.getName(), new JScrollPane( holidaysArea ) ) ;
         tabs.addTab( AttendanceConfig.MANDATORY_FILE.getName(), new JScrollPane( mandatoryArea ) ) ;
+        tabs.addTab( AttendanceConfig.SPECIAL_FILE.getName(), new JScrollPane( specialArea ) ) ;
 
         statusArea.setEditable( false ) ;
         statusArea.setLineWrap( true ) ;
@@ -94,6 +96,7 @@ public class ConfigEditorDialog extends JDialog {
         configArea.getDocument().addDocumentListener( dl ) ;
         holidaysArea.getDocument().addDocumentListener( dl ) ;
         mandatoryArea.getDocument().addDocumentListener( dl ) ;
+        specialArea.getDocument().addDocumentListener( dl ) ;
 
         setDefaultCloseOperation( WindowConstants.DO_NOTHING_ON_CLOSE ) ;
         addWindowListener( new WindowAdapter() {
@@ -121,9 +124,11 @@ public class ConfigEditorDialog extends JDialog {
             configArea.setText( AttendanceConfig.readConfigText() ) ;
             holidaysArea.setText( AttendanceConfig.readHolidaysText() ) ;
             mandatoryArea.setText( AttendanceConfig.readMandatoryText() ) ;
+            specialArea.setText( AttendanceConfig.readSpecialText() ) ;
             configArea.setCaretPosition( 0 ) ;
             holidaysArea.setCaretPosition( 0 ) ;
             mandatoryArea.setCaretPosition( 0 ) ;
+            specialArea.setCaretPosition( 0 ) ;
         }
         catch( IOException e ) {
             showStatus( "Could not read config files: " + e.getMessage(), ERR_COLOR ) ;
@@ -143,10 +148,11 @@ public class ConfigEditorDialog extends JDialog {
         saveBtn.setEnabled( dirty && valid ) ;
     }
 
-    /** Returns true if both texts are valid. */
+    /** Returns true if all texts are valid. */
     private boolean validateTexts() {
         try {
-            AttendanceConfig.validate( configArea.getText(), holidaysArea.getText(), mandatoryArea.getText() ) ;
+            AttendanceConfig.validate( configArea.getText(), holidaysArea.getText(), mandatoryArea.getText(),
+                                       specialArea.getText() ) ;
             valid = true ;
             showStatus( "✓ Configuration is valid.", OK_COLOR ) ;
         }
@@ -169,7 +175,8 @@ public class ConfigEditorDialog extends JDialog {
         validateTimer.stop() ;
         if( !validateTexts() ) return ;
         try {
-            AttendanceConfig.writeRaw( configArea.getText(), holidaysArea.getText(), mandatoryArea.getText() ) ;
+            AttendanceConfig.writeRaw( configArea.getText(), holidaysArea.getText(), mandatoryArea.getText(),
+                                       specialArea.getText() ) ;
         }
         catch( IOException e ) {
             showStatus( "Could not save: " + e.getMessage(), ERR_COLOR ) ;

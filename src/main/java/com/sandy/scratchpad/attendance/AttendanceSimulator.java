@@ -101,12 +101,12 @@ public class AttendanceSimulator extends JFrame {
         p.add( apply ) ;
 
         JButton edit = new JButton( "Edit config…" ) ;
-        edit.setToolTipText( "Edit attendance.properties, holidays.txt and mandatory.txt" ) ;
+        edit.setToolTipText( "Edit attendance.properties, holidays.txt, mandatory.txt and special.txt" ) ;
         edit.addActionListener( e -> openConfigEditor() ) ;
         p.add( edit ) ;
 
         JButton reload = new JButton( "Reload config" ) ;
-        reload.setToolTipText( "Re-read attendance.properties, holidays.txt and mandatory.txt" ) ;
+        reload.setToolTipText( "Re-read attendance.properties, holidays.txt, mandatory.txt and special.txt" ) ;
         reload.addActionListener( e -> reloadConfig() ) ;
         p.add( reload ) ;
 

@@ -39,11 +39,13 @@ public class CalendarPanel extends JPanel {
     static final Color ABSENT_BG    = new Color( 0xF6C6C6 ) ;
     static final Color OFF_BG       = new Color( 0xE4E4E4 ) ;
     static final Color HOLIDAY_BG   = new Color( 0xE6DDF2 ) ;
+    static final Color OVERRIDE_BG  = new Color( 0xFFF59D ) ;
     static final Color OUT_BG       = new Color( 0xFAFAFA ) ;
     static final Color BELOW_FG     = new Color( 0xB00020 ) ;
     static final Color ABOVE_FG     = new Color( 0x1B6E20 ) ;
     static final Color OVERRIDE_DOT = new Color( 0x1E5AA8 ) ;
     static final Color MANDATORY_BORDER = new Color( 0xD32F2F ) ;
+    static final Color SPECIAL_BORDER   = new Color( 0xE65100 ) ;
 
     private static final int COLUMNS = 3 ;
 
@@ -98,7 +100,7 @@ public class CalendarPanel extends JPanel {
         }
     }
 
-    /** Tooltip headed by the reason a day is a leave, off, mandatory or school day. */
+    /** Tooltip headed by the reason a day is a leave, off, mandatory, special or school day. */
     static String reasonTooltip( AttendanceModel model, LocalDate date ) {
         StringBuilder sb = new StringBuilder( "<html><b>" + date + " (" +
                 date.getDayOfWeek().getDisplayName( TextStyle.SHORT, Locale.ENGLISH ) + ")</b>" ) ;
@@ -127,6 +129,7 @@ public class CalendarPanel extends JPanel {
         DayType t = model.getDayType( date ) ;
         if( t == DayType.ABSENT ) return "#B00020" ;
         if( model.getMandatoryName( date ) != null ) return "#D32F2F" ;
+        if( model.getSpecialName( date ) != null ) return "#E65100" ;
         if( t == DayType.OFF ) return "#5E35B1" ;
         return "#1B6E20" ;
     }
@@ -173,7 +176,7 @@ public class CalendarPanel extends JPanel {
 
             Color bg ;
             if( !inRange ) bg = OUT_BG ;
-            else if( t == DayType.PRESENT ) bg = PRESENT_BG ;
+            else if( t == DayType.PRESENT ) bg = model.isMandatoryOverride( date ) ? OVERRIDE_BG : PRESENT_BG ;
             else if( t == DayType.ABSENT ) bg = ABSENT_BG ;
             else if( model.getHolidayName( date ) != null ) bg = HOLIDAY_BG ;
             else bg = OFF_BG ;
@@ -184,6 +187,12 @@ public class CalendarPanel extends JPanel {
             if( inRange && model.getMandatoryName( date ) != null ) {
                 g.setColor( MANDATORY_BORDER ) ;
                 g.setStroke( new BasicStroke( 2.5f ) ) ;
+                g.drawRoundRect( 1, 1, w - 3, h - 3, 6, 6 ) ;
+            }
+            else if( inRange && model.getSpecialName( date ) != null ) {
+                g.setColor( SPECIAL_BORDER ) ;
+                g.setStroke( new BasicStroke( 2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND,
+                                              1f, new float[]{ 1f, 4f }, 0f ) ) ;
                 g.drawRoundRect( 1, 1, w - 3, h - 3, 6, 6 ) ;
             }
             if( date.equals( LocalDate.now() ) ) {
