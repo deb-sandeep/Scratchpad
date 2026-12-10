@@ -4,6 +4,9 @@ import com.sandy.scratchpad.colorstudio.colorwheel.WheelPoint ;
 import com.sandy.scratchpad.colorstudio.core.mixing.OptimalMixSearch ;
 import com.sandy.scratchpad.colorstudio.core.mixing.ResolvedColor ;
 import com.sandy.scratchpad.colorstudio.core.palette.CustomPalette ;
+import com.sandy.scratchpad.colorstudio.image.ImageDocument ;
+import com.sandy.scratchpad.colorstudio.model.ImageSample ;
+import com.sandy.scratchpad.colorstudio.model.ImageState ;
 import com.sandy.scratchpad.colorstudio.model.MixingState ;
 import com.sandy.scratchpad.colorstudio.model.SearchSettings ;
 import com.sandy.scratchpad.colorstudio.model.Target ;
@@ -71,6 +74,18 @@ public sealed interface ModelEvent {
      */
     record SearchChanged( SearchSettings settings, List<OptimalMixSearch.Result> results,
                           boolean canRestore ) implements ModelEvent {}
+
+    /**
+     * The reference image changed: another file, none, the value view, or its
+     * pixels finished loading.
+     *
+     * @param state    the image's state, or null for no image
+     * @param document the loaded pixels, or null while loading (or with no image)
+     */
+    record ImageChanged( ImageState state, ImageDocument document ) implements ModelEvent {}
+
+    /** The eyedropper sample changed. @param sample the sample, or null for none */
+    record ImageSampleChanged( ImageSample sample ) implements ModelEvent {}
 
     /** Someone asked to point out a position on the wheel (e.g. "Locate on wheel"). */
     record LocateRequested( WheelPoint point ) implements ModelEvent {}

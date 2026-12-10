@@ -1,5 +1,7 @@
 package com.sandy.scratchpad.colorstudio.ui.mixing;
 
+import com.sandy.scratchpad.colorstudio.ui.common.Icons ;
+import com.sandy.scratchpad.colorstudio.ui.common.Icons.Glyph ;
 import com.formdev.flatlaf.FlatClientProperties ;
 import com.sandy.scratchpad.colorstudio.colorwheel.HueFamily ;
 import com.sandy.scratchpad.colorstudio.core.mixing.MixExplainer ;
@@ -93,6 +95,9 @@ class ResultBlock extends JPanel {
         update.addActionListener( e -> model.updateEditedMix() ) ;
         locate.addActionListener( e -> model.getLiveMix().ifPresent( c -> model.requestLocate( c.wheelPoint() ) ) ) ;
         locate.setToolTipText( "Point out the live mix on the colour wheel" ) ;
+        Icons.iconOnly( update, Glyph.CHECK ) ;
+        Icons.iconOnly( add,    Glyph.ADD_TO_PALETTE ) ;
+        Icons.iconOnly( locate, Glyph.LOCATE ) ;
 
         JPanel nameCol = new JPanel() ;
         nameCol.setLayout( new BoxLayout( nameCol, BoxLayout.Y_AXIS ) ) ;
@@ -107,13 +112,13 @@ class ResultBlock extends JPanel {
         head.add( nameCol, BorderLayout.CENTER ) ;
         head.setMaximumSize( new Dimension( Integer.MAX_VALUE, 64 ) ) ;
 
-        JPanel buttons = new JPanel( new java.awt.GridLayout( 0, 1, 0, 6 ) ) ;
+        JPanel buttons = new JPanel( new java.awt.FlowLayout( java.awt.FlowLayout.RIGHT, 4, 0 ) ) ;
         buttons.setOpaque( false ) ;
         buttons.add( update ) ;
         buttons.add( add ) ;
         buttons.add( locate ) ;
         buttons.setMaximumSize( new Dimension( WIDTH - 24, 110 ) ) ;
-        update.putClientProperty( FlatClientProperties.BUTTON_TYPE, "default" ) ;
+
 
         add( left( head ) ) ;
         add( Box.createVerticalStrut( 12 ) ) ;
@@ -201,6 +206,7 @@ class ResultBlock extends JPanel {
                                    : changed ? "Save these changes into \"" + editedName + "\"; mixes built on it change too"
                                              : "No changes to save" ) ;
             add.setText( "Save as new mix" + plus ) ;
+            add.setIcon( Icons.of( Glyph.SAVE_AS_NEW ) ) ;
             add.setEnabled( existing.isEmpty() ) ;
             add.setToolTipText( existing.isPresent()
                                 ? "\"" + existing.get().name() + "\" already has this recipe. Change the parts, strength or model to save a new mix."
@@ -209,10 +215,12 @@ class ResultBlock extends JPanel {
         }
         else if( existing.isPresent() ) {
             add.setText( "In palette" ) ;
+            add.setIcon( Icons.of( Glyph.ADD_TO_PALETTE ) ) ;
             add.setEnabled( false ) ;
             status.setText( "Same recipe as \"" + existing.get().name() + "\" in the palette" ) ;
         }
         else {
+            add.setIcon( Icons.of( Glyph.ADD_TO_PALETTE ) ) ;
             add.setText( sources == 0 ? "Add to palette"
                          : "Add to palette (+" + sources + ( sources == 1 ? " source)" : " sources)" ) ) ;
             add.setEnabled( true ) ;

@@ -15,7 +15,7 @@ import javax.swing.JRadioButtonMenuItem ;
  */
 public class StudioMenuBar extends JMenuBar {
 
-    public StudioMenuBar( StudioActions actions ) {
+    public StudioMenuBar( StudioActions actions, JMenu imageMenu ) {
 
         JMenu file = new JMenu( "File" ) ;
         file.add( actions.get( Id.NEW_PALETTE ) ) ;
@@ -61,7 +61,7 @@ public class StudioMenuBar extends JMenuBar {
         mix.add( actions.get( Id.FIND_MIX ) ) ;
         mix.add( actions.get( Id.CLEAR_TARGET ) ) ;
         add( mix ) ;
-        add( placeholderMenu( "Image",   "M7" ) ) ;
+        add( imageMenu ) ;
         add( placeholderMenu( "Window",  "M10" ) ) ;
 
         JMenu help = new JMenu( "Help" ) ;

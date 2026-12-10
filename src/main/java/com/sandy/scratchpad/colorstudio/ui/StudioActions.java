@@ -1,5 +1,7 @@
 package com.sandy.scratchpad.colorstudio.ui;
 
+import com.sandy.scratchpad.colorstudio.ui.common.Icons ;
+import com.sandy.scratchpad.colorstudio.ui.common.Icons.Glyph ;
 import com.sandy.scratchpad.colorstudio.core.palette.ColorRef ;
 import com.sandy.scratchpad.colorstudio.model.StudioModel ;
 import com.sandy.scratchpad.colorstudio.ui.mixing.MixSearchRunner ;
@@ -123,6 +125,23 @@ public final class StudioActions {
 
         define( Id.EXIT,  "Exit",                  key( KeyEvent.VK_Q, MENU ), host::requestExit ) ;
         define( Id.ABOUT, "About Color Studio",    null,                       host::showAbout ) ;
+
+        Icons.withIcon( get( Id.NEW_PALETTE ),        Glyph.NEW_FILE ) ;
+        Icons.withIcon( get( Id.OPEN_PALETTE ),       Glyph.OPEN_FOLDER ) ;
+        Icons.withIcon( get( Id.SAVE_PALETTE ),       Glyph.SAVE ) ;
+        Icons.withIcon( get( Id.OPEN_SESSION ),       Glyph.OPEN_SESSION ) ;
+        Icons.withIcon( get( Id.SAVE_SESSION ),       Glyph.SAVE_SESSION ) ;
+        Icons.withIcon( get( Id.UNDO ),               Glyph.UNDO ) ;
+        Icons.withIcon( get( Id.REDO ),               Glyph.REDO ) ;
+        Icons.withIcon( get( Id.FIND_MIX ),           Glyph.SEARCH ) ;
+        Icons.withIcon( get( Id.THEME_LIGHT ),        Glyph.SUN ) ;
+        Icons.withIcon( get( Id.THEME_DARK ),         Glyph.MOON ) ;
+        Icons.withIcon( get( Id.ADD_TO_PALETTE ),     Glyph.ADD_TO_PALETTE ) ;
+        Icons.withIcon( get( Id.ADD_TO_MIX ),         Glyph.ADD_TO_MIX ) ;
+        Icons.withIcon( get( Id.ADD_MIX_TO_PALETTE ), Glyph.ADD_TO_PALETTE ) ;
+        Icons.withIcon( get( Id.UPDATE_MIX ),         Glyph.CHECK ) ;
+        Icons.withIcon( get( Id.CLEAR_MIX ),          Glyph.TRASH ) ;
+        Icons.withIcon( get( Id.CLEAR_TARGET ),       Glyph.CLOSE ) ;
     }
 
     public Action get( Id id ) {

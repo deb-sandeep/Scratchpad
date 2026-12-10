@@ -10,6 +10,7 @@ import com.sandy.scratchpad.colorstudio.core.palette.Ingredient ;
 import com.sandy.scratchpad.colorstudio.io.PaletteFile ;
 import com.sandy.scratchpad.colorstudio.io.SessionFile ;
 import com.sandy.scratchpad.colorstudio.io.SessionFile.Session ;
+import com.sandy.scratchpad.colorstudio.model.ImageState ;
 import com.sandy.scratchpad.colorstudio.model.MixingState ;
 import com.sandy.scratchpad.colorstudio.model.SearchSettings ;
 import com.sandy.scratchpad.colorstudio.model.StudioModel ;
@@ -235,7 +236,14 @@ public class SessionDocument {
                             new SessionFile.View( v.fillMode().name(), v.fillStrength(), v.showLabels(), v.showGamut(),
                                                   v.paletteSort().name(), v.sliceLightness() ),
                             new SessionFile.Filter( f.name(), families, f.minR(), f.thetaFrom(), f.thetaTo() ),
-                            model.getSelection(), results, null, null ) ;
+                            model.getSelection(), results, null,
+                            model.getImageState().map( SessionDocument::imageData ).orElse( null ) ) ;
+    }
+
+    private static SessionFile.ImageData imageData( ImageState s ) {
+        return new SessionFile.ImageData( s.path().getAbsolutePath(), s.valueView(),
+                                          s.sample() == null ? null : s.sample().x(),
+                                          s.sample() == null ? null : s.sample().y() ) ;
     }
 
     private static List<SessionFile.Part> parts( List<Ingredient> recipe ) {
@@ -331,6 +339,15 @@ public class SessionDocument {
         }
 
         model.restoreSession( mix, target, search, view, filter, s.selection(), results, before, filled ) ;
+
+        // The image's pixels load afterwards (the image panel does it, and offers to relink a missing file)
+        SessionFile.ImageData img = s.image() ;
+        if( img == null ) model.clearImage() ;
+        else {
+            ImageState.Pixel sample = img.sampleX() != null && img.sampleY() != null
+                                      ? new ImageState.Pixel( img.sampleX(), img.sampleY() ) : null ;
+            model.restoreImage( new ImageState( new File( img.path() ), img.valueView(), sample ) ) ;
+        }
     }
 
     // ---------------- Internals ----------------

@@ -24,7 +24,7 @@ when a milestone starts or finishes.
 | M4  | Mixing pane                            | Done        |
 | M5  | Target and optimal-mix search          | Done        |
 | M6  | Sessions                               | Done        |
-| M7  | Image I: load, view, sample            | Not started |
+| M7  | Image I: load, view, sample            | Done        |
 | M8  | Image II: operations pipeline          | Not started |
 | M9  | Image III: clusters and optimisation   | Not started |
 | M10 | Polish and acceptance                  | Not started |
@@ -396,16 +396,57 @@ Notes:
 
 ## M7 — Image I: load, view, sample
 
-- [ ] `image.ImageDocument` (source path + cached render)
-- [ ] `ImagePanel` header (file name, pixel size, Open image…), `ImageCanvas` in a scroll pane
-- [ ] `ToolRail` + `CanvasTool` interface; Pan, Zoom (click / Alt-click, 25–800%), zoom −/+ buttons
-- [ ] `image.sampling.Sampler` (5×5 average in linear light) + Eyedropper + `SampleReadout` (swatch, hex, nearest supply paint and Δ)
-- [ ] Value (greyscale) view, which doesn't change sampled colours
-- [ ] Match sample (set as target) → image-sourced target + search
-- [ ] Image path saved in the session; missing image → prompt to relink
+- [x] `image.ImageDocument` (source path + cached render)
+- [x] `ImagePanel` header (file name, pixel size, Open image…), `ImageCanvas` in a scroll pane
+- [x] Tool rail + `CanvasTool` interface; Pan, Zoom (click / Alt-click, 5–800%), zoom −/+ buttons
+- [x] `image.sampling.Sampler` (5×5 average in linear light) + Eyedropper + `SampleReadout` (swatch, hex, nearest supply paint and Δ)
+- [x] Value (greyscale) view, which doesn't change sampled colours
+- [x] Match sample (set as target) → image-sourced target + search
+- [x] Image path saved in the session; missing image → prompt to relink
 
 **Done when:** you can load a photo, zoom, pan and sample it, then click
 Match sample to get a mix.
+
+Notes:
+- **Loading.** Open image… (⇧⌘I, header button or Image menu), or drop an image file on the
+  panel. Anything ImageIO reads (PNG, JPEG, GIF, BMP); transparency goes over white. Loading
+  runs in the background (a 3000 × 2000 JPEG took about 1 s) and the image opens fitted to
+  the view. × in the header closes it.
+- **Viewing.** The tool rail has Pick (the eyedropper, the default), Pan and Zoom, and the
+  Value toggle. Zoom tool: click to zoom in on a point, ⌥-click to zoom out. Header: −, the
+  zoom level, +, Fit (also ⌘=, ⌘−, ⌘0). The middle button pans with any tool; the wheel
+  scrolls, and with Ctrl / Cmd zooms around the pointer. The range is 5–800% rather than
+  25–800%, so a large photo can be seen whole. Below 100% a smooth copy is made in the
+  background; above, pixels are drawn as crisp squares.
+- **Value view** shows each pixel as the grey of the same OKLab lightness, so a yellow stays
+  light and a blue goes dark. It is made in the background the first time (about 0.8 s for
+  6 megapixels). Samples always come from the colour pixels.
+- **Sampling.** Click or drag with Pick: the 5 × 5 average in linear light. The readout shows
+  the swatch, hex, r, θ, L, family and position, the nearest supply paint and the nearest
+  palette colour with their ΔE. The sample is marked on the image. Match sample (readout
+  button or Image menu) makes it the target (source "Image sample at x, y"), which starts the
+  search.
+- **Session.** `image: {path, valueView, sampleX, sampleY}`, the path relative to the session
+  file when it can be. Zoom and position are saved with the layout (presentation: they don't
+  mark the session unsaved). A missing image asks Locate… / Continue without it; locating
+  keeps the sample and value view.
+- **Code.** `image.ImageDocument`, `image.sampling.Sampler`, `image.filter.ValueView` (no
+  model / ui imports); `model.ImageState`, `model.ImageSample`, `StudioModel` image methods
+  and `nearestSupplyPaint` / `nearestPaletteColour`, events `ImageChanged` and
+  `ImageSampleChanged`, `Target.ofImage`; `ui.image.ImagePanel`, `ImageCanvas`,
+  `SampleReadout`, `tools.CanvasTool` with `PanTool`, `ZoomTool`, `EyedropperTool`.
+- **Tests.** `ImageDocumentTest` (flat and speckled sampling, value view, loading, bad
+  files), `ImageSamplingTest` (sample, clamp, match, stale loads, saved samples), and a
+  session test for the image. 120 tests in total.
+
+- **Icon buttons (changed after M7).** Every action button that showed text is now an icon
+  with its label in the tooltip: the toolbar, the theme switch, the image header and tool
+  rail, the sample readout, the mixing header, the target strip, the result column, the
+  inspector and the filter bar's Reset. Labels that change (Undo "…", Update "…", Add to
+  palette (+1 source), In palette) keep the tooltip up to date. The same icons appear in the
+  menus. `ui.common.Icons` draws 29 glyphs in a 16 × 16 grid with the theme's button colour,
+  greyed when disabled. Not changed: the family pills and the "Why?" disclosure (they are
+  filters and a toggle, not actions), the well − / + glyphs and the palette rows' ×.
 
 ## M8 — Image II: operations pipeline
 
@@ -464,6 +505,8 @@ coverage figure follows palette edits, and Optimise palette suggests paints.
 | 2026-12-10 | Dilution is part of a mix (strength, 5–100%), modelled with Beer–Lambert over white paper. Saved mixes store it (`"strength"`, written only when below 1). Same recipe at another strength is a different mix. |
 | 2026-12-10 | "Add to palette" follows missing sources into nested mixes only when the nested mix is itself missing. |
 | 2026-12-10 | Layout: the Inspector sits under the colour space (column 1, a wide strip about 150 px tall). The custom palette takes all of column 3. The app opens maximized. |
+| 2026-12-10 | Action buttons are icon-only; the label (and any description) is the tooltip. Icons are drawn in Java2D (`ui.common.Icons`), so there is no icon library and they follow the theme. Menus show the same icons next to their text. |
+| 2026-12-10 | Image zoom range is 5–800% (fit can go below 25% for large photos). The image's zoom and position are saved with the session layout; its file, value view and sample count as session changes. |
 | 2026-12-10 | The app reopens the last session at launch. Sessions also save the last search's results, the theme and the panel sizes; the theme and panel sizes, like the selection, don't count as unsaved changes. |
 | 2026-12-10 | Sessions save the selection but it doesn't count as an unsaved change. Saving a session saves unsaved palette changes first. Restoring a session never starts a search. |
 

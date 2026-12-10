@@ -31,7 +31,7 @@ import java.util.List ;
  *   "selection": "Burnt Sienna",
  *   "results": { recipes, beforeSearch, lastFilled }   the last search, or null
  *   "layout":  { theme, column1Fraction, column3Width, inspectorHeight, imageFraction },
- *   "image":   null                               M7 adds { path, ops } }
+ *   "image":   { path, valueView, sampleX, sampleY }   or null; zoom and position are in "layout" }
  * </pre>
  *
  * Plain data only: the UI turns it into model state and back.
@@ -44,10 +44,10 @@ public final class SessionFile {
     @JsonInclude( JsonInclude.Include.ALWAYS )
     public record Session( String paletteFile, Mixing mixing, TargetData target, Search search,
                            View view, Filter filter, String selection, Results results,
-                           Layout layout, JsonNode image ) {
+                           Layout layout, ImageData image ) {
 
         public Session( String paletteFile, Mixing mixing, TargetData target, Search search,
-                        View view, Filter filter, String selection, JsonNode image ) {
+                        View view, Filter filter, String selection, ImageData image ) {
             this( paletteFile, mixing, target, search, view, filter, selection, null, null, image ) ;
         }
 
@@ -72,7 +72,21 @@ public final class SessionFile {
      * and the inspector keep their size in pixels.
      */
     public record Layout( String theme, double column1Fraction, int column3Width,
-                          int inspectorHeight, double imageFraction ) {}
+                          int inspectorHeight, double imageFraction,
+                          Double imageZoom, double imageCentreX, double imageCentreY ) {
+
+        /** Without an image view (imageZoom null: nothing to restore). */
+        public Layout( String theme, double column1Fraction, int column3Width, int inspectorHeight, double imageFraction ) {
+            this( theme, column1Fraction, column3Width, inspectorHeight, imageFraction, null, 0.5, 0.5 ) ;
+        }
+    }
+
+    /**
+     * The reference image: its file (relative to the session file when it can
+     * be), whether the value view is on, and the eyedropper's last sample
+     * (image pixels; null for none). The operations list comes with M8.
+     */
+    public record ImageData( String path, boolean valueView, Integer sampleX, Integer sampleY ) {}
 
     public record Part( String id, int parts ) {}
 
@@ -92,7 +106,7 @@ public final class SessionFile {
     @JsonInclude( JsonInclude.Include.ALWAYS )
     record Dto( int version, String paletteFile, Mixing mixing, TargetData target, Search search,
                 View view, Filter filter, String selection, Results results, Layout layout,
-                JsonNode image ) {}
+                ImageData image ) {}
 
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable( SerializationFeature.INDENT_OUTPUT )
@@ -124,7 +138,7 @@ public final class SessionFile {
                        : dir( file ).resolve( dto.paletteFile() ).normalize().toString() ;
         return new Session( palette, dto.mixing(), dto.target(), dto.search(), dto.view(), dto.filter(),
                             dto.selection(), dto.results(), dto.layout(),
-                            dto.image() == null || dto.image().isNull() ? null : dto.image() ) ;
+                            image( dto.image(), p -> dir( file ).resolve( p ).normalize().toString() ) ) ;
     }
 
     /**
@@ -135,7 +149,8 @@ public final class SessionFile {
     public static void write( File file, Session s ) throws IOException {
         String palette = s.paletteFile() == null ? null : relative( file, s.paletteFile() ) ;
         Dto dto = new Dto( VERSION, palette, s.mixing(), s.target(), s.search(), s.view(), s.filter(),
-                           s.selection(), s.results(), s.layout(), s.image() ) ;
+                           s.selection(), s.results(), s.layout(),
+                           image( s.image(), p -> relative( file, p ) ) ) ;
 
         File tmp = File.createTempFile( ".session-", ".tmp", dir( file ).toFile() ) ;
         try {
@@ -146,6 +161,12 @@ public final class SessionFile {
         finally {
             Files.deleteIfExists( tmp.toPath() ) ;
         }
+    }
+
+    /** The image with its path changed (absolute on read, relative on write); null for none. */
+    private static ImageData image( ImageData d, java.util.function.UnaryOperator<String> path ) {
+        if( d == null || d.path() == null || d.path().isBlank() ) return null ;
+        return new ImageData( path.apply( d.path() ), d.valueView(), d.sampleX(), d.sampleY() ) ;
     }
 
     /** "study.session.json" → "study". */

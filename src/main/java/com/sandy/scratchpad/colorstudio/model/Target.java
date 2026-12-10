@@ -53,6 +53,11 @@ public record Target( RgbColor rgb, Placement placement, Source source, String l
         return new Target( c.rgb(), c.placement(), Source.COLOUR, name ) ;
     }
 
+    /** A colour sampled from the reference image at (x, y). */
+    public static Target ofImage( RgbColor rgb, int x, int y ) {
+        return new Target( rgb, WheelMapper.fromRgb( rgb ), Source.IMAGE, "Image sample at " + x + ", " + y ) ;
+    }
+
     /** The same r and θ at another lightness. */
     public Target withLightness( double lightness ) {
         Target t = atWheel( placement.r(), placement.theta(), lightness ) ;

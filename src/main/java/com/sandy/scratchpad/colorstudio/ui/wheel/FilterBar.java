@@ -1,5 +1,7 @@
 package com.sandy.scratchpad.colorstudio.ui.wheel;
 
+import com.sandy.scratchpad.colorstudio.ui.common.Icons ;
+import com.sandy.scratchpad.colorstudio.ui.common.Icons.Glyph ;
 import com.formdev.flatlaf.FlatClientProperties ;
 import com.sandy.scratchpad.colorstudio.colorwheel.HueFamily ;
 import com.sandy.scratchpad.colorstudio.model.StudioModel ;
@@ -171,6 +173,7 @@ public class FilterBar extends JPanel {
         gamut   .setToolTipText( "Outline of the colours the custom palette can mix" ) ;
 
         reset.setToolTipText( "Clear the name, family, r and θ filters" ) ;
+        Icons.iconOnly( reset, Glyph.RESET ) ;
         reset.addActionListener( e -> model.setFilter( WheelFilter.NONE ) ) ;
     }
 

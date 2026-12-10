@@ -1,5 +1,7 @@
 package com.sandy.scratchpad.colorstudio.ui;
 
+import com.sandy.scratchpad.colorstudio.ui.common.Icons ;
+import com.sandy.scratchpad.colorstudio.ui.common.Icons.Glyph ;
 import com.sandy.scratchpad.colorstudio.ui.StudioActions.Id ;
 
 import javax.swing.Box ;
@@ -10,8 +12,9 @@ import javax.swing.JToggleButton ;
 import javax.swing.JToolBar ;
 
 /**
- * New / Open / Save palette · Open / Save session · Undo, Redo, then on the
- * right the Light | Dark theme switch and the session name.
+ * Icon buttons: New / Open / Save palette · Open / Save session · Undo, Redo ·
+ * Find mix; on the right the Light | Dark theme switch and the session name.
+ * Each button's label is its tooltip.
  */
 public class StudioToolBar extends JToolBar {
 
@@ -21,24 +24,25 @@ public class StudioToolBar extends JToolBar {
         setFloatable( false ) ;
         setRollover( true ) ;
 
-        add( actions.get( Id.NEW_PALETTE ) ) ;
-        add( actions.get( Id.OPEN_PALETTE ) ) ;
-        add( actions.get( Id.SAVE_PALETTE ) ) ;
+        add( button( actions, Id.NEW_PALETTE,  Glyph.NEW_FILE ) ) ;
+        add( button( actions, Id.OPEN_PALETTE, Glyph.OPEN_FOLDER ) ) ;
+        add( button( actions, Id.SAVE_PALETTE, Glyph.SAVE ) ) ;
         addSeparator() ;
-        add( actions.get( Id.OPEN_SESSION ) ) ;
-        add( actions.get( Id.SAVE_SESSION ) ) ;
+        add( button( actions, Id.OPEN_SESSION, Glyph.OPEN_SESSION ) ) ;
+        add( button( actions, Id.SAVE_SESSION, Glyph.SAVE_SESSION ) ) ;
         addSeparator() ;
-        add( fixedText( actions.get( Id.UNDO ), "Undo" ) ) ;
-        add( fixedText( actions.get( Id.REDO ), "Redo" ) ) ;
+        add( button( actions, Id.UNDO, Glyph.UNDO ) ) ;   // tooltip follows the action: "Undo Add Burnt Sienna"
+        add( button( actions, Id.REDO, Glyph.REDO ) ) ;
         addSeparator() ;
-        add( fixedText( actions.get( Id.FIND_MIX ), "Find mix" ) ) ;
+        add( button( actions, Id.FIND_MIX, Glyph.SEARCH ) ) ;
 
         add( Box.createHorizontalGlue() ) ;
 
         ButtonGroup themeGroup = new ButtonGroup() ;
         for( Id id : new Id[]{ Id.THEME_LIGHT, Id.THEME_DARK } ) {
-            JToggleButton b = new JToggleButton( actions.get( id ) ) ;
-            b.setFocusable( false ) ;
+            JToggleButton b = Icons.iconOnly( new JToggleButton( actions.get( id ) ),
+                                              id == Id.THEME_LIGHT ? Glyph.SUN : Glyph.MOON ) ;
+            b.setToolTipText( id == Id.THEME_LIGHT ? "Light theme" : "Dark theme" ) ;
             themeGroup.add( b ) ;
             add( b ) ;
         }
@@ -53,14 +57,8 @@ public class StudioToolBar extends JToolBar {
         sessionLabel.setText( "Session: " + name + ( unsaved ? " · unsaved" : "" ) ) ;
     }
 
-    /**
-     * A button whose text stays short even when the action's name grows
-     * (e.g. "Undo Add Burnt Sienna"); the full name shows as its tooltip.
-     */
-    private static JButton fixedText( javax.swing.Action action, String text ) {
-        JButton b = new JButton( action ) ;
-        b.setHideActionText( true ) ;
-        b.setText( text ) ;
-        return b ;
+    /** An icon button for the action; its name (e.g. "Undo Add Burnt Sienna") shows as the tooltip. */
+    private static JButton button( StudioActions actions, Id id, Glyph g ) {
+        return Icons.iconOnly( new JButton( actions.get( id ) ), g ) ;
     }
 }

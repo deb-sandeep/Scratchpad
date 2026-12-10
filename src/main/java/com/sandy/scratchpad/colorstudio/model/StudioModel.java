@@ -1,5 +1,7 @@
 package com.sandy.scratchpad.colorstudio.model;
 
+import com.sandy.scratchpad.colorstudio.colorwheel.RgbColor ;
+import com.sandy.scratchpad.colorstudio.image.ImageDocument ;
 import com.sandy.scratchpad.colorstudio.colorwheel.WheelPoint ;
 import com.sandy.scratchpad.colorstudio.colorwheel.palette.PaletteColor ;
 import com.sandy.scratchpad.colorstudio.colorwheel.palette.PaletteManager ;
@@ -76,6 +78,10 @@ public class StudioModel {
     private Target         target         = null ;
     private boolean        followingTarget = false ;
     private boolean        restoring       = false ;
+
+    private ImageState     image          = null ;   // which image, value view, sample position
+    private ImageDocument  imageDoc       = null ;   // its pixels, once loaded
+    private ImageSample    imageSample    = null ;
     private SearchSettings searchSettings = SearchSettings.DEFAULT ;
     private List<OptimalMixSearch.Result> searchResults = List.of() ;
     private MixingState    beforeSearch   = null ;   // the pane before a search result filled it
@@ -363,6 +369,114 @@ public class StudioModel {
      * starts a new case: the target, the search results and the mix to go
      * back to no longer apply. Tuning parts, strength, name or model doesn't.
      */
+    // ---------------- Reference image ----------------
+
+    public Optional<ImageState> getImageState() {
+        return Optional.ofNullable( image ) ;
+    }
+
+    /** The image's pixels, once loaded. */
+    public Optional<ImageDocument> getImageDocument() {
+        return Optional.ofNullable( imageDoc ) ;
+    }
+
+    public Optional<ImageSample> getImageSample() {
+        return Optional.ofNullable( imageSample ) ;
+    }
+
+    /**
+     * Makes this file the reference image (the sample is cleared). Its pixels
+     * arrive later through {@link #imageLoaded}: the UI loads them.
+     */
+    public void openImage( File file ) {
+        restoreImage( new ImageState( file, image != null && image.valueView(), null ) ) ;
+    }
+
+    /** Puts back an image state as it was (e.g. from a session); the pixels load afterwards. */
+    public void restoreImage( ImageState state ) {
+        image       = state ;
+        imageDoc    = null ;
+        imageSample = null ;
+        fire( new ModelEvent.ImageChanged( image, null ) ) ;
+        fire( new ModelEvent.ImageSampleChanged( null ) ) ;
+    }
+
+    /** The image's pixels have loaded (ignored if another image was chosen meanwhile). */
+    public void imageLoaded( ImageDocument doc ) {
+        if( image == null || doc.source() == null
+            || !doc.source().getAbsoluteFile().equals( image.path().getAbsoluteFile() ) ) {
+            return ;
+        }
+        imageDoc = doc ;
+        ImageState.Pixel p = image.sample() ;
+        imageSample = p != null && doc.contains( p.x(), p.y() ) ? new ImageSample( p.x(), p.y(), doc.sample( p.x(), p.y() ) ) : null ;
+        if( p != null && imageSample == null ) image = image.withSample( null ) ;
+        fire( new ModelEvent.ImageChanged( image, imageDoc ) ) ;
+        fire( new ModelEvent.ImageSampleChanged( imageSample ) ) ;
+    }
+
+    public void clearImage() {
+        if( image == null ) return ;
+        image       = null ;
+        imageDoc    = null ;
+        imageSample = null ;
+        fire( new ModelEvent.ImageChanged( null, null ) ) ;
+        fire( new ModelEvent.ImageSampleChanged( null ) ) ;
+    }
+
+    public void setValueView( boolean on ) {
+        if( image == null || image.valueView() == on ) return ;
+        image = image.withValueView( on ) ;
+        fire( new ModelEvent.ImageChanged( image, imageDoc ) ) ;
+    }
+
+    /** Samples the image at (x, y), clamped to the image. Needs the pixels loaded. */
+    public void sampleImage( int x, int y ) {
+        if( imageDoc == null ) return ;
+        int cx = Math.max( 0, Math.min( imageDoc.width()  - 1, x ) ) ;
+        int cy = Math.max( 0, Math.min( imageDoc.height() - 1, y ) ) ;
+        if( imageSample != null && imageSample.x() == cx && imageSample.y() == cy ) return ;
+        imageSample = new ImageSample( cx, cy, imageDoc.sample( cx, cy ) ) ;
+        image = image.withSample( new ImageState.Pixel( cx, cy ) ) ;
+        fire( new ModelEvent.ImageSampleChanged( imageSample ) ) ;
+    }
+
+    /** Makes the current sample the target (which starts a search). */
+    public boolean matchSample() {
+        if( imageSample == null ) return false ;
+        setTarget( Target.ofImage( imageSample.rgb(), imageSample.x(), imageSample.y() ) ) ;
+        return true ;
+    }
+
+    /** The closest colour to rgb, and how far it is (ΔE × 100). */
+    public record Nearest( String id, String name, RgbColor rgb, double deltaE ) {}
+
+    /** The supply paint closest to rgb. */
+    public Optional<Nearest> nearestSupplyPaint( RgbColor rgb ) {
+        List<String> ids = new ArrayList<>() ;
+        for( PaletteColor p : supply.getAll() ) ids.add( p.getName() ) ;
+        return nearest( rgb, ids ) ;
+    }
+
+    /** The custom palette colour (paint or mix) closest to rgb. */
+    public Optional<Nearest> nearestPaletteColour( RgbColor rgb ) {
+        List<String> ids = new ArrayList<>() ;
+        for( ColorRef ref : palette.members() ) ids.add( ref.id() ) ;
+        return nearest( rgb, ids ) ;
+    }
+
+    private Optional<Nearest> nearest( RgbColor rgb, List<String> ids ) {
+        double[] want = OkLab.of( rgb ) ;
+        Nearest best = null ;
+        for( String id : ids ) {
+            ResolvedColor c = resolve( ColorRef.of( id ) ).orElse( null ) ;
+            if( c == null ) continue ;
+            double d = OkLab.display( OkLab.deltaE( want, OkLab.of( c.rgb() ) ) ) ;
+            if( best == null || d < best.deltaE() ) best = new Nearest( id, displayName( ColorRef.of( id ) ), c.rgb(), d ) ;
+        }
+        return Optional.ofNullable( best ) ;
+    }
+
     // ---------------- Sessions ----------------
 
     /**

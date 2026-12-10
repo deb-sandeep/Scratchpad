@@ -1,5 +1,7 @@
 package com.sandy.scratchpad.colorstudio.ui.mixing;
 
+import com.sandy.scratchpad.colorstudio.ui.common.Icons ;
+import com.sandy.scratchpad.colorstudio.ui.common.Icons.Glyph ;
 import com.formdev.flatlaf.FlatClientProperties ;
 import com.sandy.scratchpad.colorstudio.core.mixing.MixingModel ;
 import com.sandy.scratchpad.colorstudio.core.mixing.MixingModels ;
@@ -50,6 +52,7 @@ public class MixingPanel extends SectionPanel {
 
         JButton clear = new JButton( "Clear" ) ;
         clear.setToolTipText( "Empty all the wells and clear the target" ) ;
+        Icons.iconOnly( clear, Glyph.TRASH ) ;
         clear.addActionListener( e -> model.clearMixing() ) ;
 
         addHeaderControl( modelLabel ) ;

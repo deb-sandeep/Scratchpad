@@ -1,5 +1,7 @@
 package com.sandy.scratchpad.colorstudio.ui.inspector;
 
+import com.sandy.scratchpad.colorstudio.ui.common.Icons ;
+import com.sandy.scratchpad.colorstudio.ui.common.Icons.Glyph ;
 import com.formdev.flatlaf.FlatClientProperties ;
 import com.sandy.scratchpad.colorstudio.colorwheel.HueFamily ;
 import com.sandy.scratchpad.colorstudio.colorwheel.palette.PaletteColor ;
@@ -73,6 +75,8 @@ public class InspectorPanel extends SectionPanel {
         addToPalette.setHideActionText( true ) ;
         addToMix = new JButton( actions.get( StudioActions.Id.ADD_TO_MIX ) ) ;
         addToMix.setText( "Add to mix" ) ;
+        Icons.iconOnly( addToPalette, Glyph.ADD_TO_PALETTE ) ;
+        Icons.iconOnly( addToMix,     Glyph.ADD_TO_MIX ) ;
 
         body.add( new PlaceholderBody( "Select a colour on the wheel" ), EMPTY ) ;
         body.add( buildDetail(), DETAIL ) ;
@@ -122,7 +126,7 @@ public class InspectorPanel extends SectionPanel {
 
         JPanel values = grid ;
 
-        JPanel buttons = new JPanel( new GridLayout( 2, 1, 0, 8 ) ) ;
+        JPanel buttons = new JPanel( new java.awt.FlowLayout( java.awt.FlowLayout.RIGHT, 4, 0 ) ) ;
         buttons.add( addToPalette ) ;
         buttons.add( addToMix ) ;
 

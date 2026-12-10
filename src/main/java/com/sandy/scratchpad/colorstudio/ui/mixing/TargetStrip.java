@@ -1,5 +1,7 @@
 package com.sandy.scratchpad.colorstudio.ui.mixing;
 
+import com.sandy.scratchpad.colorstudio.ui.common.Icons ;
+import com.sandy.scratchpad.colorstudio.ui.common.Icons.Glyph ;
 import com.formdev.flatlaf.FlatClientProperties ;
 import com.sandy.scratchpad.colorstudio.colorwheel.HueFamily ;
 import com.sandy.scratchpad.colorstudio.core.mixing.OkLab ;
@@ -105,8 +107,8 @@ class TargetStrip extends JPanel {
                 Toolkit.getDefaultToolkit().beep() ;
             }
         } ) ;
-        clear.putClientProperty( FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON ) ;
-        clear.setToolTipText( "Clear the target" ) ;
+        clear.setText( "Clear target" ) ;
+        Icons.iconOnly( clear, Glyph.CLOSE ) ;
         clear.addActionListener( e -> model.setTarget( null ) ) ;
 
         JPanel text = new JPanel() ;
@@ -139,8 +141,10 @@ class TargetStrip extends JPanel {
         preferPalette.addActionListener( e -> settings( model.getSearchSettings().withPreferPalette( preferPalette.isSelected() ) ) ) ;
         allowWater.addActionListener( e -> settings( model.getSearchSettings().withAllowWater( allowWater.isSelected() ) ) ) ;
 
-        find.putClientProperty( FlatClientProperties.BUTTON_TYPE, "default" ) ;
         find.setToolTipText( "Try every paint and palette mix, alone and in pairs and threes, and fill the wells with the closest" ) ;
+        Icons.iconOnly( find, Glyph.SEARCH ) ;
+        Icons.iconOnly( cancel, Glyph.STOP ) ;
+        cancel.setToolTipText( "Stop the search" ) ;
         find.addActionListener( e -> runner.start() ) ;
         progress.setPreferredSize( new Dimension( 160, 8 ) ) ;
         progress.setMaximumSize( new Dimension( 160, 8 ) ) ;
@@ -148,9 +152,13 @@ class TargetStrip extends JPanel {
         progress.setVisible( false ) ;
         cancel.setVisible( false ) ;
         cancel.addActionListener( e -> runner.cancel() ) ;
+        others.setText( "Other recipes" ) ;
         others.setToolTipText( "The next best recipes the search found" ) ;
+        Icons.iconOnly( others, Glyph.LIST ) ;
         others.addActionListener( e -> showOthers() ) ;
+        restore.setText( "Mix before search" ) ;
         restore.setToolTipText( "Put back the wells as they were before the search filled them" ) ;
+        Icons.iconOnly( restore, Glyph.RESTORE ) ;
         restore.addActionListener( e -> model.restoreMixBeforeSearch() ) ;
 
         JPanel row2 = row() ;

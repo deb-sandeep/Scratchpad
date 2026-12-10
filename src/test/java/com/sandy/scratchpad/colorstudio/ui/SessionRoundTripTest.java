@@ -169,4 +169,23 @@ public class SessionRoundTripTest {
         SessionFile.write( f, s ) ;
         return f ;
     }
+
+    @Test
+    public void theImageComesBackRelativeToTheSession() throws Exception {
+        StudioModel a = newModel() ;
+        File photo = new File( new File( root, "photos" ), "dusk.jpg" ) ;
+        a.restoreImage( new com.sandy.scratchpad.colorstudio.model.ImageState(
+                photo, true, new com.sandy.scratchpad.colorstudio.model.ImageState.Pixel( 120, 45 ) ) ) ;
+        File f = write( SessionDocument.capture( a ) ) ;
+        assertTrue( java.nio.file.Files.readString( f.toPath() ).contains( "\"path\" : \"photos" + File.separator + "dusk.jpg\"" ) ) ;
+
+        StudioModel b = newModel() ;
+        SessionDocument.restore( b, SessionFile.read( f ) ) ;
+        assertEquals( a.getImageState(), b.getImageState() ) ;
+
+        StudioModel c = newModel() ;   // a session without an image closes the open one
+        c.openImage( photo ) ;
+        SessionDocument.restore( c, SessionDocument.capture( newModel() ) ) ;
+        assertTrue( c.getImageState().isEmpty() ) ;
+    }
 }

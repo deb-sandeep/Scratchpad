@@ -64,6 +64,7 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
     private final StudioModel     model ;
     private       StudioToolBar   toolBar ;
     private final ThemeManager    themes ;
+    private       ImagePanel      imagePanel ;
 
     /** Panel sizes from the last session opened; used in place of the defaults while the window settles. */
     private SessionFile.Layout sessionLayout ;
@@ -80,7 +81,8 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
         StudioActions   actions = new StudioActions( model, themes, this, search ) ;
 
         col1Split  = vertical( new ColourSpacePanel( model, actions ), new InspectorPanel( model, actions ), 1.0 ) ;   // inspector keeps its height
-        col2Split  = vertical( new ImagePanel(), new MixingPanel( model, search ), 0.55 ) ;
+        imagePanel = new ImagePanel( model ) ;
+        col2Split  = vertical( imagePanel, new MixingPanel( model, search ), 0.55 ) ;
         innerSplit = horizontal( col2Split, new PaletteListPanel( model ), 1.0 ) ;   // column 3 keeps its width on resize
         outerSplit = horizontal( col1Split, innerSplit, 0.5 ) ;
 
@@ -94,7 +96,7 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
         content.add( body, BorderLayout.CENTER ) ;
         content.add( new StatusBar( model ), BorderLayout.SOUTH ) ;
 
-        setJMenuBar( new StudioMenuBar( actions ) ) ;
+        setJMenuBar( new StudioMenuBar( actions, imagePanel.buildMenu() ) ) ;
         setContentPane( content ) ;
 
         showDocument() ;
@@ -164,7 +166,9 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
         int    col3  = innerSplit.getWidth() - innerSplit.getDividerLocation() - innerSplit.getDividerSize() ;
         int    insp  = col1Split.getHeight() - col1Split.getDividerLocation() - col1Split.getDividerSize() ;
         double image = col2Split.getHeight() > 0 ? (double) col2Split.getDividerLocation() / col2Split.getHeight() : 0.55 ;
-        return new SessionFile.Layout( themes.getTheme().name(), col1, col3, insp, image ) ;
+        double[] view = imagePanel.captureView() ;
+        return view == null ? new SessionFile.Layout( themes.getTheme().name(), col1, col3, insp, image )
+                            : new SessionFile.Layout( themes.getTheme().name(), col1, col3, insp, image, view[0], view[1], view[2] ) ;
     }
 
     @Override
@@ -177,6 +181,7 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
         }
         sessionLayout = l ;
         SwingUtilities.invokeLater( this::sizeColumns ) ;
+        if( l.imageZoom() != null ) imagePanel.applyView( l.imageZoom(), l.imageCentreX(), l.imageCentreY() ) ;
     }
 
     /** For tests and tools: the session's open/save handling. */
