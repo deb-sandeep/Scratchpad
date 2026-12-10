@@ -29,7 +29,7 @@ public final class StudioActions {
 
     public enum Id {
         NEW_PALETTE, OPEN_PALETTE, SAVE_PALETTE, SAVE_PALETTE_AS,
-        OPEN_SESSION, SAVE_SESSION,
+        OPEN_SESSION, SAVE_SESSION, SAVE_SESSION_AS,
         ADD_TO_PALETTE, REMOVE_FROM_PALETTE,
         ADD_TO_MIX, ADD_MIX_TO_PALETTE, UPDATE_MIX, LOAD_MIX, CLEAR_MIX,
         FIND_MIX, CLEAR_TARGET,
@@ -44,6 +44,9 @@ public final class StudioActions {
         void openPalette() ;
         void savePalette() ;
         void savePaletteAs() ;
+        void openSession() ;
+        void saveSession() ;
+        void saveSessionAs() ;
         void requestExit() ;
         void showAbout() ;
     }
@@ -59,8 +62,9 @@ public final class StudioActions {
         define( Id.OPEN_PALETTE,    "Open palette…",     key( KeyEvent.VK_O, MENU ), host::openPalette ) ;
         define( Id.SAVE_PALETTE,    "Save palette",      key( KeyEvent.VK_S, MENU ), host::savePalette ) ;
         define( Id.SAVE_PALETTE_AS, "Save palette as…",  null,                       host::savePaletteAs ) ;
-        notYet( Id.OPEN_SESSION, "Open session…",   key( KeyEvent.VK_O, MENU | SHIFT ), "M6" ) ;
-        notYet( Id.SAVE_SESSION, "Save session",    key( KeyEvent.VK_S, MENU | SHIFT ), "M6" ) ;
+        define( Id.OPEN_SESSION,    "Open session…",     key( KeyEvent.VK_O, MENU | SHIFT ), host::openSession ) ;
+        define( Id.SAVE_SESSION,    "Save session",      key( KeyEvent.VK_S, MENU | SHIFT ), host::saveSession ) ;
+        define( Id.SAVE_SESSION_AS, "Save session as…",  null,                               host::saveSessionAs ) ;
 
         Action add    = define( Id.ADD_TO_PALETTE,      "Add selected to palette",      key( KeyEvent.VK_A, MENU | SHIFT ),
                                 () -> addSelected( model ) ) ;

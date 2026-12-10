@@ -57,13 +57,13 @@ public final class MixSearchRunner {
         model.addListener( e -> {
             if( e instanceof ModelEvent.TargetChanged t ) {
                 if( isRunning() ) cancel() ;
-                if( t.target() != null ) auto.restart() ;   // every new target gets searched
-                else                     auto.stop() ;
+                if( t.target() != null && !model.isRestoring() ) auto.restart() ;   // every new target gets searched
+                else                                              auto.stop() ;
             }
             else if( e instanceof ModelEvent.SearchChanged s && !s.settings().equals( lastSettings ) ) {
                 // Up to / prefer palette / allow water changed: search again for the same target
                 lastSettings = s.settings() ;
-                if( canStart() ) auto.restart() ;
+                if( canStart() && !model.isRestoring() ) auto.restart() ;
             }
         } ) ;
     }

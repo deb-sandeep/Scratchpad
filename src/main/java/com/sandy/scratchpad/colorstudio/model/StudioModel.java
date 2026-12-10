@@ -75,6 +75,7 @@ public class StudioModel {
 
     private Target         target         = null ;
     private boolean        followingTarget = false ;
+    private boolean        restoring       = false ;
     private SearchSettings searchSettings = SearchSettings.DEFAULT ;
     private List<OptimalMixSearch.Result> searchResults = List.of() ;
     private MixingState    beforeSearch   = null ;   // the pane before a search result filled it
@@ -362,6 +363,75 @@ public class StudioModel {
      * starts a new case: the target, the search results and the mix to go
      * back to no longer apply. Tuning parts, strength, name or model doesn't.
      */
+    // ---------------- Sessions ----------------
+
+    /**
+     * Puts back a saved session's working state, after its palette has been
+     * loaded. Unlike the usual setters this doesn't start a new case or a
+     * search: the pane comes back exactly as it was saved, target and all.
+     * Ingredients that no longer resolve (a mix missing from the palette) are
+     * dropped.
+     */
+    public void restoreSession( MixingState mix, Target t, SearchSettings search,
+                                ViewSettings v, WheelFilter f, String selection ) {
+        restoreSession( mix, t, search, v, f, selection, List.of(), null, null ) ;
+    }
+
+    /**
+     * As above, also bringing back the last search: its recipes (their
+     * colours worked out again; ones that no longer resolve are dropped) and
+     * what "Mix before search" would put back.
+     */
+    public void restoreSession( MixingState mix, Target t, SearchSettings search,
+                                ViewSettings v, WheelFilter f, String selection,
+                                List<SavedResult> results, MixingState before, MixingState filled ) {
+        restoring = true ;
+        try {
+            beforeSearch  = null ;
+            lastFilled    = null ;
+            searchResults = List.of() ;
+            setView( v ) ;
+            setFilter( f ) ;
+            setSearchSettings( search ) ;
+            mixing = mix ;
+            dropUnresolvedIngredients() ;
+            refreshLiveMix() ;
+            setTarget( t ) ;
+            List<OptimalMixSearch.Result> back = new ArrayList<>() ;
+            for( SavedResult r : t == null ? List.<SavedResult>of() : results ) {
+                resolver.mix( r.recipe(), getMixingModel() ).ifPresent( c -> back.add(
+                        new OptimalMixSearch.Result( r.recipe(), r.strength(), Dilution.dilute( c, r.strength() ),
+                                                     r.deltaE(), r.cost() ) ) ) ;
+            }
+            searchResults = List.copyOf( back ) ;
+            beforeSearch  = before ;
+            lastFilled    = filled ;
+            setSelection( selection != null && describe( selection ).isPresent() ? selection : null ) ;
+            fireSearch() ;
+        }
+        finally {
+            restoring = false ;
+        }
+    }
+
+    /** A search result as a session keeps it: the colour is worked out again on restore. */
+    public record SavedResult( List<Ingredient> recipe, double strength, double deltaE, double cost ) {}
+
+    /** What "Mix before search" would put back, if anything. */
+    public Optional<MixingState> getMixBeforeSearch() {
+        return Optional.ofNullable( beforeSearch ) ;
+    }
+
+    /** What the last search result put in the pane, if anything. */
+    public Optional<MixingState> getLastSearchFill() {
+        return Optional.ofNullable( lastFilled ) ;
+    }
+
+    /** True while {@link #restoreSession} runs: listeners shouldn't react as if the user did it (no auto-search). */
+    public boolean isRestoring() {
+        return restoring ;
+    }
+
     private void startNewCase() {
         boolean searchState = !searchResults.isEmpty() || beforeSearch != null ;
         beforeSearch  = null ;

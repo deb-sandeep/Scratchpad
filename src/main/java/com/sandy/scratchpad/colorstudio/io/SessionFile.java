@@ -1,0 +1,176 @@
+package com.sandy.scratchpad.colorstudio.io;
+
+import com.fasterxml.jackson.annotation.JsonInclude ;
+import com.fasterxml.jackson.core.JsonProcessingException ;
+import com.fasterxml.jackson.databind.DeserializationFeature ;
+import com.fasterxml.jackson.databind.JsonNode ;
+import com.fasterxml.jackson.databind.ObjectMapper ;
+import com.fasterxml.jackson.databind.SerializationFeature ;
+import com.fasterxml.jackson.databind.node.ObjectNode ;
+
+import java.io.File ;
+import java.io.IOException ;
+import java.nio.file.Files ;
+import java.nio.file.Path ;
+import java.nio.file.StandardCopyOption ;
+import java.util.List ;
+
+/**
+ * A session: the working state around a palette, so reopening it gives back
+ * the same screen. It names the palette file but never holds mixes (those
+ * live only in the palette), and it saves the mixing pane as plain state.
+ *
+ * <pre>
+ * { "version": 1,
+ *   "paletteFile": "dusk.palette.json",        relative to the session file when it can be
+ *   "mixing":  { ingredients, name, model, strength, editingMixId },
+ *   "target":  { hex, r, theta, lightness, source, label }   or null
+ *   "search":  { maxColours, preferPalette, allowWater },
+ *   "view":    { fillMode, fillStrength, labels, gamut, paletteSort, sliceLightness },
+ *   "filter":  { name, families, minR, thetaFrom, thetaTo },
+ *   "selection": "Burnt Sienna",
+ *   "results": { recipes, beforeSearch, lastFilled }   the last search, or null
+ *   "layout":  { theme, column1Fraction, column3Width, inspectorHeight, imageFraction },
+ *   "image":   null                               M7 adds { path, ops } }
+ * </pre>
+ *
+ * Plain data only: the UI turns it into model state and back.
+ */
+public final class SessionFile {
+
+    public static final int    VERSION   = 1 ;
+    public static final String EXTENSION = ".session.json" ;
+
+    @JsonInclude( JsonInclude.Include.ALWAYS )
+    public record Session( String paletteFile, Mixing mixing, TargetData target, Search search,
+                           View view, Filter filter, String selection, Results results,
+                           Layout layout, JsonNode image ) {
+
+        public Session( String paletteFile, Mixing mixing, TargetData target, Search search,
+                        View view, Filter filter, String selection, JsonNode image ) {
+            this( paletteFile, mixing, target, search, view, filter, selection, null, null, image ) ;
+        }
+
+        /** The same session without the selection and layout, which don't by themselves make a session unsaved. */
+        public Session withoutPresentation() {
+            return new Session( paletteFile, mixing, target, search, view, filter, null, results, null, image ) ;
+        }
+
+        public Session withLayout( Layout l ) {
+            return new Session( paletteFile, mixing, target, search, view, filter, selection, results, l, image ) ;
+        }
+    }
+
+    /** The last search: its recipes in order, and the pane before / after its result filled it. */
+    public record Results( List<Recipe> recipes, Mixing beforeSearch, Mixing lastFilled ) {}
+
+    public record Recipe( List<Part> parts, double strength, double deltaE, double cost ) {}
+
+    /**
+     * The window: theme, and the panel sizes. Column 1's share of the width
+     * and the image's share of column 2 are fractions; the palette column
+     * and the inspector keep their size in pixels.
+     */
+    public record Layout( String theme, double column1Fraction, int column3Width,
+                          int inspectorHeight, double imageFraction ) {}
+
+    public record Part( String id, int parts ) {}
+
+    public record Mixing( List<Part> ingredients, String name, String model, double strength,
+                          String editingMixId ) {}
+
+    public record TargetData( String hex, double r, double theta, double lightness,
+                              String source, String label ) {}
+
+    public record Search( int maxColours, boolean preferPalette, boolean allowWater ) {}
+
+    public record View( String fillMode, double fillStrength, boolean labels, boolean gamut,
+                        String paletteSort, double sliceLightness ) {}
+
+    public record Filter( String name, List<String> families, double minR, int thetaFrom, int thetaTo ) {}
+
+    @JsonInclude( JsonInclude.Include.ALWAYS )
+    record Dto( int version, String paletteFile, Mixing mixing, TargetData target, Search search,
+                View view, Filter filter, String selection, Results results, Layout layout,
+                JsonNode image ) {}
+
+    private static final ObjectMapper JSON = new ObjectMapper()
+            .enable( SerializationFeature.INDENT_OUTPUT )
+            .disable( DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES ) ;
+
+    private SessionFile() {}
+
+    /** Reads a session; its palette path comes back absolute. */
+    public static Session read( File file ) throws IOException {
+        Dto dto ;
+        try {
+            JsonNode tree = JSON.readTree( file ) ;
+            if( !( tree instanceof ObjectNode root ) ) throw new IOException( "not a JSON object" ) ;
+            int version = root.path( "version" ).asInt( 0 ) ;
+            if( version < 1 ) {
+                throw new IOException( file.getName() + " has no valid \"version\"; is it a session file?" ) ;
+            }
+            if( version > VERSION ) {
+                throw new IOException( file.getName() + " was written by a newer Color Studio (format version "
+                                       + version + ", this one reads up to " + VERSION + ")" ) ;
+            }
+            dto = JSON.treeToValue( Migrations.toCurrent( root, version, file.getName() ), Dto.class ) ;
+        }
+        catch( JsonProcessingException e ) {
+            throw new IOException( "Could not read " + file.getName() + ": " + e.getOriginalMessage(), e ) ;
+        }
+
+        String palette = dto.paletteFile() == null || dto.paletteFile().isBlank() ? null
+                       : dir( file ).resolve( dto.paletteFile() ).normalize().toString() ;
+        return new Session( palette, dto.mixing(), dto.target(), dto.search(), dto.view(), dto.filter(),
+                            dto.selection(), dto.results(), dto.layout(),
+                            dto.image() == null || dto.image().isNull() ? null : dto.image() ) ;
+    }
+
+    /**
+     * Writes the session, replacing the file in one step. The palette path is
+     * stored relative to the session file when they share a root, so the two
+     * can be moved together.
+     */
+    public static void write( File file, Session s ) throws IOException {
+        String palette = s.paletteFile() == null ? null : relative( file, s.paletteFile() ) ;
+        Dto dto = new Dto( VERSION, palette, s.mixing(), s.target(), s.search(), s.view(), s.filter(),
+                           s.selection(), s.results(), s.layout(), s.image() ) ;
+
+        File tmp = File.createTempFile( ".session-", ".tmp", dir( file ).toFile() ) ;
+        try {
+            JSON.writeValue( tmp, dto ) ;
+            Files.move( tmp.toPath(), file.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE ) ;
+        }
+        finally {
+            Files.deleteIfExists( tmp.toPath() ) ;
+        }
+    }
+
+    /** "study.session.json" → "study". */
+    public static String nameFromFile( File file ) {
+        String n = file.getName() ;
+        if( n.endsWith( EXTENSION ) ) return n.substring( 0, n.length() - EXTENSION.length() ) ;
+        int dot = n.lastIndexOf( '.' ) ;
+        return dot > 0 ? n.substring( 0, dot ) : n ;
+    }
+
+    /** Adds the {@value #EXTENSION} extension if the name doesn't already end with it. */
+    public static File withExtension( File file ) {
+        return file.getName().endsWith( EXTENSION ) ? file
+               : new File( file.getParentFile(), nameFromFile( file ) + EXTENSION ) ;
+    }
+
+    private static Path dir( File file ) {
+        Path parent = file.getAbsoluteFile().toPath().getParent() ;
+        return parent != null ? parent : Path.of( "." ).toAbsolutePath() ;
+    }
+
+    private static String relative( File sessionFile, String palettePath ) {
+        Path palette = Path.of( palettePath ).toAbsolutePath().normalize() ;
+        Path dir     = dir( sessionFile ).normalize() ;
+        if( palette.getRoot() == null || !palette.getRoot().equals( dir.getRoot() ) ) return palette.toString() ;
+        return dir.relativize( palette ).toString() ;
+    }
+}

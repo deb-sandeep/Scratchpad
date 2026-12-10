@@ -46,5 +46,6 @@ public class ColorStudioMain {
         }
 
         frame.showWindow() ;
+        SwingUtilities.invokeLater( frame::reopenLastSession ) ;   // the session that was open last, if any
     }
 }

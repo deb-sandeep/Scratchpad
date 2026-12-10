@@ -23,7 +23,7 @@ when a milestone starts or finishes.
 | M3  | Custom palette and gamut               | Done        |
 | M4  | Mixing pane                            | Done        |
 | M5  | Target and optimal-mix search          | Done        |
-| M6  | Sessions                               | Not started |
+| M6  | Sessions                               | Done        |
 | M7  | Image I: load, view, sample            | Not started |
 | M8  | Image II: operations pipeline          | Not started |
 | M9  | Image III: clusters and optimisation   | Not started |
@@ -349,12 +349,50 @@ mixing pane with the search result.
 
 ## M6 — Sessions
 
-- [ ] `io.SessionFile`: `{version, paletteFile, mixingState, target, image{path, ops}, view}`; holds no mixes
-- [ ] Open / Save session; session name and "unsaved" marker in the title bar and toolbar
-- [ ] View settings saved and restored: filters, fill mode and strength, gamut/labels/clusters toggles, selection
-- [ ] `io.Migrations` hook
+- [x] `io.SessionFile`: `{version, paletteFile, mixing, target, search, view, filter, selection, image}`; holds no mixes
+- [x] Open / Save session; session name and "unsaved" marker in the title bar and toolbar
+- [x] View settings saved and restored: filters, fill mode and strength, gamut/labels toggles, slice L, palette sort, selection (clusters toggle comes with M9)
+- [x] `io.Migrations` hook
 
 **Done when:** saving and reloading a session gives back the same UI state.
+
+Notes:
+- **File.** `*.session.json`, written in one step like palette files. The palette path is
+  stored relative to the session file when they share a root, so a folder holding both can
+  be moved. `image` is written as null until M7 fills it. Unknown fields are ignored; enum
+  names this version doesn't know (a fill mode, a family) fall back to the defaults.
+- **What is saved.** The mixing pane (wells, parts, name, model, strength, and which saved mix
+  it is editing), the target (colour, wheel position, where it came from), the search
+  settings, the view (fill mode, strength, slice L, labels, gamut, palette sort), the filters
+  and the selection. Search results aren't saved: Find optimal mix gets them again.
+- **Opening** loads the session's palette first (asking about unsaved palette changes), then
+  puts the rest back without starting a new case or a search, so the pane and target come
+  back exactly as saved. A missing palette file, or pane colours that are no longer in the
+  palette, are reported and left out.
+- **Saving** a session first saves the palette if it has unsaved changes, since the session
+  only names the palette file (an empty, untitled palette needs nothing).
+- **Unsaved.** The title shows "<session> (unsaved) · palette <name> (unsaved)" and the
+  toolbar shows the session; macOS marks the close button if either is unsaved. Changing the
+  selection alone doesn't make a session unsaved. Open session and Exit ask Save / Discard /
+  Cancel. File → Save session as… added.
+- **Code.** `io.SessionFile`, `io.Migrations`, `ui.SessionDocument` (model ↔ session,
+  open/save, unsaved tracking), `StudioModel.restoreSession` / `isRestoring` (the search runner
+  ignores target changes made while restoring).
+- **Tests.** `SessionFileTest` (round trip, relative path, versions, unknown fields) and
+  `SessionRoundTripTest` (save from one model, open in a fresh one, same state; a typed target
+  keeps its exact colour; missing mixes leave the pane; unknown names fall back). 108 tests
+  in total.
+- **Reopen at launch and everything in the session (added after M6).** The session opened or
+  saved last is remembered, and the app reopens it at launch (if its file is gone, or it
+  can't be opened, it is forgotten). Sessions now also keep:
+  - the last search: its recipes in order (colours worked out again on open), and what
+    "Mix before search" would put back, so Other recipes and Mix before search work after
+    reopening;
+  - the window: theme, column 1's share of the width, the palette column's width, the
+    inspector's height and the image's share of column 2.
+  The theme and panel sizes are saved with the session but, like the selection, changing
+  them doesn't by itself mark it unsaved. `SessionDocument.Shell` (the frame) captures and
+  applies the layout; `StudioModel.restoreSession` takes the saved results. 110 tests in total.
 
 ## M7 — Image I: load, view, sample
 
@@ -426,6 +464,8 @@ coverage figure follows palette edits, and Optimise palette suggests paints.
 | 2026-12-10 | Dilution is part of a mix (strength, 5–100%), modelled with Beer–Lambert over white paper. Saved mixes store it (`"strength"`, written only when below 1). Same recipe at another strength is a different mix. |
 | 2026-12-10 | "Add to palette" follows missing sources into nested mixes only when the nested mix is itself missing. |
 | 2026-12-10 | Layout: the Inspector sits under the colour space (column 1, a wide strip about 150 px tall). The custom palette takes all of column 3. The app opens maximized. |
+| 2026-12-10 | The app reopens the last session at launch. Sessions also save the last search's results, the theme and the panel sizes; the theme and panel sizes, like the selection, don't count as unsaved changes. |
+| 2026-12-10 | Sessions save the selection but it doesn't count as an unsaved change. Saving a session saves unsaved palette changes first. Restoring a session never starts a search. |
 
 ## Open questions
 

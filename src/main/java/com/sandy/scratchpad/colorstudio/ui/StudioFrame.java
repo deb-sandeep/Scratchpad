@@ -1,5 +1,6 @@
 package com.sandy.scratchpad.colorstudio.ui;
 
+import com.sandy.scratchpad.colorstudio.io.SessionFile ;
 import com.sandy.scratchpad.colorstudio.model.StudioModel ;
 import com.sandy.scratchpad.colorstudio.model.event.ModelEvent ;
 import com.sandy.scratchpad.colorstudio.ui.image.ImagePanel ;
@@ -43,7 +44,7 @@ import java.awt.event.WindowEvent ;
  *
  * The frame only assembles panels; it holds no application state.
  */
-public class StudioFrame extends JFrame implements StudioActions.Host {
+public class StudioFrame extends JFrame implements StudioActions.Host, SessionDocument.Shell {
 
     public static final String APP_NAME = "Color Studio" ;
 
@@ -59,11 +60,22 @@ public class StudioFrame extends JFrame implements StudioActions.Host {
     private final JSplitPane col2Split ;    // image / mixing
 
     private final PaletteDocument paletteDoc ;
+    private final SessionDocument sessionDoc ;
+    private final StudioModel     model ;
+    private       StudioToolBar   toolBar ;
+    private final ThemeManager    themes ;
+
+    /** Panel sizes from the last session opened; used in place of the defaults while the window settles. */
+    private SessionFile.Layout sessionLayout ;
 
     public StudioFrame( StudioModel model, ThemeManager themes ) {
         super( APP_NAME ) ;
 
+        this.model  = model ;
+        this.themes = themes ;
         paletteDoc = new PaletteDocument( model, this ) ;
+        sessionDoc = new SessionDocument( model, paletteDoc, this ) ;
+        sessionDoc.setShell( this ) ;
         MixSearchRunner search  = new MixSearchRunner( model ) ;
         StudioActions   actions = new StudioActions( model, themes, this, search ) ;
 
@@ -77,17 +89,19 @@ public class StudioFrame extends JFrame implements StudioActions.Host {
         body.add( outerSplit, BorderLayout.CENTER ) ;
 
         JPanel content = new JPanel( new BorderLayout() ) ;
-        content.add( new StudioToolBar( actions ), BorderLayout.NORTH ) ;
+        toolBar = new StudioToolBar( actions ) ;
+        content.add( toolBar, BorderLayout.NORTH ) ;
         content.add( body, BorderLayout.CENTER ) ;
         content.add( new StatusBar( model ), BorderLayout.SOUTH ) ;
 
         setJMenuBar( new StudioMenuBar( actions ) ) ;
         setContentPane( content ) ;
 
-        showDocument( model.getPaletteName(), model.isPaletteDirty() ) ;
+        showDocument() ;
         model.addListener( e -> {
-            if( e instanceof ModelEvent.PaletteDocumentChanged d ) showDocument( d.name(), d.dirty() ) ;
+            if( e instanceof ModelEvent.PaletteDocumentChanged ) showDocument() ;
         } ) ;
+        sessionDoc.addListener( this::showDocument ) ;
 
         setDefaultCloseOperation( DO_NOTHING_ON_CLOSE ) ;
         addWindowListener( new WindowAdapter() {
@@ -115,7 +129,7 @@ public class StudioFrame extends JFrame implements StudioActions.Host {
         ComponentAdapter initialSizer = new ComponentAdapter() {
             @Override
             public void componentResized( ComponentEvent e ) {
-                SwingUtilities.invokeLater( StudioFrame.this::applyDefaultColumnWidths ) ;
+                SwingUtilities.invokeLater( StudioFrame.this::sizeColumns ) ;
             }
         } ;
         addComponentListener( initialSizer ) ;
@@ -124,7 +138,7 @@ public class StudioFrame extends JFrame implements StudioActions.Host {
         stop.start() ;
 
         setVisible( true ) ;
-        SwingUtilities.invokeLater( this::applyDefaultColumnWidths ) ;
+        SwingUtilities.invokeLater( this::sizeColumns ) ;
     }
 
     // ---------------- StudioActions.Host ----------------
@@ -133,10 +147,47 @@ public class StudioFrame extends JFrame implements StudioActions.Host {
     @Override public void openPalette()   { paletteDoc.open() ;       }
     @Override public void savePalette()   { paletteDoc.save() ;       }
     @Override public void savePaletteAs() { paletteDoc.saveAs() ;     }
+    @Override public void openSession()   { sessionDoc.open() ;       }
+    @Override public void saveSession()   { sessionDoc.save() ;       }
+    @Override public void saveSessionAs() { sessionDoc.saveAs() ;     }
 
-    /** Closes the app, first offering to save unsaved palette changes. */
+    /** At launch: reopens the session that was open last, if there was one. */
+    public void reopenLastSession() {
+        sessionDoc.reopenLast() ;
+    }
+
+    // ---------------- SessionDocument.Shell ----------------
+
+    @Override
+    public SessionFile.Layout captureLayout() {
+        double col1  = outerSplit.getWidth()  > 0 ? (double) outerSplit.getDividerLocation() / outerSplit.getWidth() : COL1_FRACTION ;
+        int    col3  = innerSplit.getWidth() - innerSplit.getDividerLocation() - innerSplit.getDividerSize() ;
+        int    insp  = col1Split.getHeight() - col1Split.getDividerLocation() - col1Split.getDividerSize() ;
+        double image = col2Split.getHeight() > 0 ? (double) col2Split.getDividerLocation() / col2Split.getHeight() : 0.55 ;
+        return new SessionFile.Layout( themes.getTheme().name(), col1, col3, insp, image ) ;
+    }
+
+    @Override
+    public void applyLayout( SessionFile.Layout l ) {
+        try {
+            themes.setTheme( ThemeManager.Theme.valueOf( l.theme() ) ) ;
+        }
+        catch( IllegalArgumentException | NullPointerException ignored ) {
+            // unknown theme: keep the current one
+        }
+        sessionLayout = l ;
+        SwingUtilities.invokeLater( this::sizeColumns ) ;
+    }
+
+    /** For tests and tools: the session's open/save handling. */
+    public SessionDocument getSessionDocument() {
+        return sessionDoc ;
+    }
+
+    /** Closes the app, first offering to save unsaved session and palette changes. */
     @Override
     public void requestExit() {
+        if( !sessionDoc.confirmDiscard() ) return ;   // saving the session may save the palette too
         if( !paletteDoc.confirmDiscard() ) return ;
         dispose() ;
         System.exit( 0 ) ;
@@ -151,10 +202,37 @@ public class StudioFrame extends JFrame implements StudioActions.Host {
 
     // ---------------- Layout ----------------
 
-    /** Window title shows the palette name and an unsaved marker; macOS also marks the close button. */
-    private void showDocument( String paletteName, boolean dirty ) {
-        setTitle( APP_NAME + " — " + paletteName + ( dirty ? " · unsaved" : "" ) ) ;
-        getRootPane().putClientProperty( "Window.documentModified", dirty ) ;
+    /**
+     * The title shows the session and the palette, each marked when unsaved;
+     * the toolbar shows the session; macOS marks the close button if either is unsaved.
+     */
+    private void showDocument() {
+        boolean paletteDirty = model.isPaletteDirty() ;
+        boolean sessionDirty = sessionDoc.isDirty() ;
+        setTitle( APP_NAME + " — " + sessionDoc.getName() + ( sessionDirty ? " (unsaved)" : "" )
+                  + " · palette " + model.getPaletteName() + ( paletteDirty ? " (unsaved)" : "" ) ) ;
+        getRootPane().putClientProperty( "Window.documentModified", paletteDirty || sessionDirty ) ;
+        if( toolBar != null ) toolBar.setSessionName( sessionDoc.getName(), sessionDirty ) ;
+    }
+
+    /** The session's panel sizes if one was opened, else the defaults. */
+    private void sizeColumns() {
+        if( sessionLayout == null ) {
+            applyDefaultColumnWidths() ;
+            return ;
+        }
+        SessionFile.Layout l = sessionLayout ;
+        double col1 = l.column1Fraction() > 0.1 && l.column1Fraction() < 0.9 ? l.column1Fraction() : COL1_FRACTION ;
+        outerSplit.setDividerLocation( (int)( outerSplit.getWidth() * col1 ) ) ;
+        outerSplit.validate() ;
+
+        int col3 = l.column3Width() >= 120 ? l.column3Width() : COL3_WIDTH ;
+        innerSplit.setDividerLocation( Math.max( 200, innerSplit.getWidth() - col3 - innerSplit.getDividerSize() ) ) ;
+        innerSplit.validate() ;
+
+        int insp = l.inspectorHeight() >= 60 ? l.inspectorHeight() : INSPECTOR_HEIGHT ;
+        col1Split.setDividerLocation( Math.max( 200, col1Split.getHeight() - insp - col1Split.getDividerSize() ) ) ;
+        col2Split.setDividerLocation( l.imageFraction() > 0.05 && l.imageFraction() < 0.95 ? l.imageFraction() : 0.55 ) ;
     }
 
     private void applyDefaultColumnWidths() {

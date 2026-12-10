@@ -25,6 +25,7 @@ public class StudioMenuBar extends JMenuBar {
         file.addSeparator() ;
         file.add( actions.get( Id.OPEN_SESSION ) ) ;
         file.add( actions.get( Id.SAVE_SESSION ) ) ;
+        file.add( actions.get( Id.SAVE_SESSION_AS ) ) ;
         file.addSeparator() ;
         file.add( actions.get( Id.EXIT ) ) ;
         add( file ) ;
