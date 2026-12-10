@@ -1,0 +1,68 @@
+package com.sandy.scratchpad.colorstudio.ui;
+
+import com.sandy.scratchpad.colorstudio.ui.StudioActions.Id ;
+
+import javax.swing.ButtonGroup ;
+import javax.swing.JMenu ;
+import javax.swing.JMenuBar ;
+import javax.swing.JMenuItem ;
+import javax.swing.JRadioButtonMenuItem ;
+
+/**
+ * File, Edit, View, Palette, Mix, Image, Window, Help. Every item is built
+ * from a shared action in {@link StudioActions}; menus that a later
+ * milestone fills show a disabled placeholder item.
+ */
+public class StudioMenuBar extends JMenuBar {
+
+    public StudioMenuBar( StudioActions actions ) {
+
+        JMenu file = new JMenu( "File" ) ;
+        file.add( actions.get( Id.NEW_PALETTE ) ) ;
+        file.add( actions.get( Id.OPEN_PALETTE ) ) ;
+        file.add( actions.get( Id.SAVE_PALETTE ) ) ;
+        file.add( actions.get( Id.SAVE_PALETTE_AS ) ) ;
+        file.addSeparator() ;
+        file.add( actions.get( Id.OPEN_SESSION ) ) ;
+        file.add( actions.get( Id.SAVE_SESSION ) ) ;
+        file.addSeparator() ;
+        file.add( actions.get( Id.EXIT ) ) ;
+        add( file ) ;
+
+        JMenu edit = new JMenu( "Edit" ) ;
+        edit.add( actions.get( Id.UNDO ) ) ;
+        edit.add( actions.get( Id.REDO ) ) ;
+        add( edit ) ;
+
+        JMenu view  = new JMenu( "View" ) ;
+        JMenu theme = new JMenu( "Theme" ) ;
+        ButtonGroup themeGroup = new ButtonGroup() ;
+        for( Id id : new Id[]{ Id.THEME_LIGHT, Id.THEME_DARK } ) {
+            JRadioButtonMenuItem item = new JRadioButtonMenuItem( actions.get( id ) ) ;
+            themeGroup.add( item ) ;
+            theme.add( item ) ;
+        }
+        view.add( theme ) ;
+        add( view ) ;
+
+        JMenu palette = new JMenu( "Palette" ) ;
+        palette.add( actions.get( Id.ADD_TO_PALETTE ) ) ;
+        palette.add( actions.get( Id.REMOVE_FROM_PALETTE ) ) ;
+        add( palette ) ;
+        add( placeholderMenu( "Mix",     "M4" ) ) ;
+        add( placeholderMenu( "Image",   "M7" ) ) ;
+        add( placeholderMenu( "Window",  "M10" ) ) ;
+
+        JMenu help = new JMenu( "Help" ) ;
+        help.add( actions.get( Id.ABOUT ) ) ;
+        add( help ) ;
+    }
+
+    private static JMenu placeholderMenu( String name, String milestone ) {
+        JMenu menu = new JMenu( name ) ;
+        JMenuItem none = new JMenuItem( "Coming in " + milestone ) ;
+        none.setEnabled( false ) ;
+        menu.add( none ) ;
+        return menu ;
+    }
+}

@@ -1,0 +1,79 @@
+package com.sandy.scratchpad.colorstudio.ui;
+
+import com.formdev.flatlaf.FlatClientProperties ;
+import com.sandy.scratchpad.colorstudio.model.StudioModel ;
+import com.sandy.scratchpad.colorstudio.model.event.ModelEvent ;
+
+import javax.swing.BorderFactory ;
+import javax.swing.JLabel ;
+import javax.swing.JPanel ;
+import javax.swing.UIManager ;
+import java.awt.BorderLayout ;
+import java.awt.FlowLayout ;
+
+/**
+ * Bottom strip: supply count · palette count (mixes) · custom-mix count on
+ * the left, the selected colour on the right. The custom-mix count becomes
+ * live in M4.
+ */
+public class StatusBar extends JPanel {
+
+    private final JLabel supply   = small() ;
+    private final JLabel palette  = small() ;
+    private final JLabel mixes    = small() ;
+    private final JLabel selected = small() ;
+
+    public StatusBar( StudioModel model ) {
+        super( new BorderLayout() ) ;
+
+        JPanel left = new JPanel( new FlowLayout( FlowLayout.LEFT, 14, 3 ) ) ;
+        left.setOpaque( false ) ;
+        left.add( supply ) ;
+        left.add( palette ) ;
+        left.add( mixes ) ;
+
+        JPanel right = new JPanel( new FlowLayout( FlowLayout.RIGHT, 14, 3 ) ) ;
+        right.setOpaque( false ) ;
+        right.add( selected ) ;
+
+        add( left,  BorderLayout.WEST ) ;
+        add( right, BorderLayout.EAST ) ;
+
+        showSupply( model.getSupply().getAll().size() ) ;
+        showPalette( model ) ;
+        mixes   .setText( "0 custom mixes defined" ) ;
+        showSelected( model ) ;
+
+        model.addListener( e -> {
+            if( e instanceof ModelEvent.SupplyLoaded s ) showSupply( s.paintCount() ) ;
+            if( e instanceof ModelEvent.SelectionChanged ) showSelected( model ) ;
+            if( e instanceof ModelEvent.PaletteChanged ) showPalette( model ) ;
+        } ) ;
+    }
+
+    @Override
+    public void updateUI() {
+        super.updateUI() ;
+        setBorder( BorderFactory.createMatteBorder( 1, 0, 0, 0, UIManager.getColor( "Component.borderColor" ) ) ) ;
+    }
+
+    private void showPalette( StudioModel model ) {
+        int n = model.getPalette().size() ;
+        palette.setText( n + ( n == 1 ? " colour" : " colours" ) + " (" + model.getPalette().mixCount() + " mixes)" ) ;
+    }
+
+    private void showSelected( StudioModel model ) {
+        String id = model.getSelection() ;
+        selected.setText( "Selected: " + ( id == null ? "—" : id ) ) ;
+    }
+
+    private void showSupply( int count ) {
+        supply.setText( count + " supply paints" ) ;
+    }
+
+    private static JLabel small() {
+        JLabel l = new JLabel() ;
+        l.putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
+        return l ;
+    }
+}
