@@ -30,6 +30,8 @@ public class WheelLegend extends JPanel {
         add( entry( "Supply paint",       new Mark( false, 1f ) ) ) ;
         add( entry( "Selected",           new Mark( true,  1f ) ) ) ;
         add( entry( "Filtered out",       new Mark( false, 0.25f ) ) ) ;
+        add( entry( "Custom mix",         new Shape( false ) ) ) ;
+        add( entry( "Live mix",           new Shape( true ) ) ) ;
         add( entry( "Achievable gamut",   new GamutMark() ) ) ;
     }
 
@@ -53,6 +55,40 @@ public class WheelLegend extends JPanel {
         }
 
         @Override public int getIconWidth()  { return 20 ; }
+        @Override public int getIconHeight() { return 16 ; }
+    }
+
+    /** A mix square, or the live mix's diamond. */
+    private static class Shape implements Icon {
+        private final boolean diamond ;
+
+        Shape( boolean diamond ) {
+            this.diamond = diamond ;
+        }
+
+        @Override
+        public void paintIcon( Component c, Graphics g0, int x, int y ) {
+            Graphics2D g = (Graphics2D) g0.create() ;
+            g.setRenderingHint( RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON ) ;
+            double cx = x + 8, cy = y + 8 ;
+            java.awt.Shape s ;
+            if( diamond ) {
+                java.awt.geom.Path2D.Double d = new java.awt.geom.Path2D.Double() ;
+                d.moveTo( cx, cy - 6 ) ; d.lineTo( cx + 6, cy ) ; d.lineTo( cx, cy + 6 ) ; d.lineTo( cx - 6, cy ) ; d.closePath() ;
+                s = d ;
+            }
+            else {
+                s = new java.awt.geom.RoundRectangle2D.Double( cx - 5, cy - 5, 10, 10, 3, 3 ) ;
+            }
+            g.setColor( SAMPLE ) ;
+            g.fill( s ) ;
+            g.setStroke( new BasicStroke( 1.3f ) ) ;
+            g.setColor( UiKeys.color( diamond ? UiKeys.MIX_LIVE : UiKeys.WHEEL_SELECTION_RING ) ) ;
+            g.draw( s ) ;
+            g.dispose() ;
+        }
+
+        @Override public int getIconWidth()  { return 16 ; }
         @Override public int getIconHeight() { return 16 ; }
     }
 

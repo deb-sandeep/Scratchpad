@@ -1,7 +1,9 @@
 package com.sandy.scratchpad.colorstudio.ui.palette;
 
 import com.formdev.flatlaf.FlatClientProperties ;
-import com.sandy.scratchpad.colorstudio.colorwheel.palette.PaletteColor ;
+import com.sandy.scratchpad.colorstudio.core.mixing.ResolvedColor ;
+import com.sandy.scratchpad.colorstudio.ui.common.ColorMenu ;
+import com.sandy.scratchpad.colorstudio.ui.common.ColorTransfer ;
 import com.sandy.scratchpad.colorstudio.core.palette.ColorRef ;
 import com.sandy.scratchpad.colorstudio.core.palette.CustomPalette ;
 import com.sandy.scratchpad.colorstudio.model.StudioModel ;
@@ -26,8 +28,6 @@ import java.awt.BorderLayout ;
 import java.awt.CardLayout ;
 import java.awt.Point ;
 import java.awt.Rectangle ;
-import java.awt.datatransfer.DataFlavor ;
-import java.awt.datatransfer.StringSelection ;
 import java.awt.datatransfer.Transferable ;
 import java.awt.event.ActionEvent ;
 import java.awt.event.KeyEvent ;
@@ -39,8 +39,11 @@ import java.util.List ;
 
 /**
  * Column 3: the custom palette. Rows can be sorted by θ, r or the order they
- * were added; in "added" order they can be dragged to reorder. Click a row
- * to select the colour everywhere; × or Delete removes it.
+ * were added; in "added" order they can be dragged to reorder. Rows also
+ * drag to the mixing pane, and a colour dragged here from the wheel joins
+ * the palette. Click a row
+ * to select the colour everywhere; × or Delete removes it; right-click for
+ * the colour's menu (add to mix, remove, copy, …).
  */
 public class PaletteListPanel extends SectionPanel {
 
@@ -107,14 +110,32 @@ public class PaletteListPanel extends SectionPanel {
             if( ref != null ) model.setSelection( ref.id() ) ;
         } ) ;
 
-        // The × at the end of a row removes it
+        // The × at the end of a row removes it; right-click opens the colour's menu
+        ColorMenu menu = new ColorMenu( model, false ) ;
         list.addMouseListener( new MouseAdapter() {
             @Override
             public void mouseClicked( MouseEvent e ) {
                 int i = rowAt( e.getPoint() ) ;
-                if( i >= 0 && e.getX() >= list.getWidth() - PaletteCellRenderer.REMOVE_ZONE ) {
+                // Double-click a mix to edit it in the mixing pane
+                if( i >= 0 && e.getButton() == MouseEvent.BUTTON1 && e.getClickCount() == 2
+                    && rows.get( i ) instanceof ColorRef.MixRef ) {
+                    model.loadMixIntoPane( rows.get( i ).id() ) ;
+                    return ;
+                }
+                if( i >= 0 && e.getButton() == MouseEvent.BUTTON1 && !e.isPopupTrigger()
+                    && e.getX() >= list.getWidth() - PaletteCellRenderer.REMOVE_ZONE ) {
                     model.removeFromPalette( rows.get( i ) ) ;
                 }
+            }
+
+            // The popup trigger comes on press on macOS and Linux, on release on Windows
+            @Override public void mousePressed( MouseEvent e )  { popup( e ) ; }
+            @Override public void mouseReleased( MouseEvent e ) { popup( e ) ; }
+
+            private void popup( MouseEvent e ) {
+                if( !e.isPopupTrigger() ) return ;
+                int i = rowAt( e.getPoint() ) ;
+                if( i >= 0 ) menu.show( rows.get( i ).id(), list, e.getX(), e.getY() ) ;
             }
         } ) ;
 
@@ -196,53 +217,59 @@ public class PaletteListPanel extends SectionPanel {
     private List<ColorRef> sorted( CustomPalette palette, PaletteSort order ) {
         List<ColorRef> refs = new ArrayList<>( palette.members() ) ;
         if( order == PaletteSort.THETA ) {
-            refs.sort( Comparator.comparingDouble( r -> paint( r ).map( PaletteColor::getTheta ).orElse( 999.0 ) ) ) ;
+            refs.sort( Comparator.comparingDouble( r -> model.resolve( r ).map( ResolvedColor::theta ).orElse( 999.0 ) ) ) ;
         }
         else if( order == PaletteSort.R ) {
-            refs.sort( Comparator.comparingDouble( r -> -paint( r ).map( PaletteColor::getR ).orElse( -1.0 ) ) ) ;
+            refs.sort( Comparator.comparingDouble( r -> -model.resolve( r ).map( ResolvedColor::r ).orElse( -1.0 ) ) ) ;
         }
         return refs ;
     }
 
-    private java.util.Optional<PaletteColor> paint( ColorRef ref ) {
-        return ref instanceof ColorRef.PaintRef p ? model.findPaint( p.name() ) : java.util.Optional.empty() ;
-    }
+    // ---------------- Drag and drop ----------------
 
-    // ---------------- Drag to reorder ----------------
-
-    /** Moves a row within the list. The payload is the source row index. */
+    /**
+     * Rows drag out as colours (to the mixing pane, or within the list).
+     * Dropping a row back on the list reorders it, only in "added" order;
+     * dropping a colour from elsewhere (the wheel) adds it to the palette.
+     */
     private class ReorderHandler extends TransferHandler {
 
         @Override
         public int getSourceActions( JComponent c ) {
-            return model.getView().paletteSort() == PaletteSort.ADDED ? MOVE : NONE ;
+            return COPY_OR_MOVE ;
         }
 
         @Override
         protected Transferable createTransferable( JComponent c ) {
-            return new StringSelection( Integer.toString( list.getSelectedIndex() ) ) ;
+            ColorRef ref = list.getSelectedValue() ;
+            return ref == null ? null : new ColorTransfer( ref.id(), list ) ;
         }
 
         @Override
         public boolean canImport( TransferSupport support ) {
-            return support.isDrop()
-                && model.getView().paletteSort() == PaletteSort.ADDED
-                && support.isDataFlavorSupported( DataFlavor.stringFlavor ) ;
+            if( !support.isDrop() || !ColorTransfer.canImport( support ) ) return false ;
+            boolean fromHere = ColorTransfer.dragSource() == list ;
+            return !fromHere || model.getView().paletteSort() == PaletteSort.ADDED ;
         }
 
         @Override
         public boolean importData( TransferSupport support ) {
             if( !canImport( support ) ) return false ;
-            try {
-                int from = Integer.parseInt( (String) support.getTransferable().getTransferData( DataFlavor.stringFlavor ) ) ;
-                int to   = ( (JList.DropLocation) support.getDropLocation() ).getIndex() ;
-                if( to > from ) to-- ;              // Removing the row first shifts the later ones up
-                if( to != from ) model.movePaletteMember( from, to ) ;
+            String id = ColorTransfer.idFrom( support ) ;
+            if( id == null ) return false ;
+            ColorRef ref = ColorRef.of( id ) ;
+
+            if( ColorTransfer.dragSource() != list ) {
+                if( model.describe( id ).isEmpty() ) return false ;
+                model.addToPalette( ref ) ;
                 return true ;
             }
-            catch( Exception e ) {
-                return false ;
-            }
+            int from = model.getPalette().members().indexOf( ref ) ;
+            int to   = ( (JList.DropLocation) support.getDropLocation() ).getIndex() ;
+            if( from < 0 ) return false ;
+            if( to > from ) to-- ;              // Removing the row first shifts the later ones up
+            if( to != from ) model.movePaletteMember( from, to ) ;
+            return true ;
         }
     }
 }

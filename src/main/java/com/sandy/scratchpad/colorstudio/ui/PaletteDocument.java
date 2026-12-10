@@ -48,7 +48,8 @@ public class PaletteDocument {
             model.loadPalette( loaded.palette(), loaded.name(), file ) ;
             if( !loaded.unknownIds().isEmpty() ) {
                 JOptionPane.showMessageDialog( parent,
-                        "These colours in " + file.getName() + " are not in your supply and were left out:\n  "
+                        "These colours in " + file.getName() + " could not be loaded and were left out\n"
+                        + "(paints not in your supply, or mixes that use them):\n  "
                         + String.join( "\n  ", loaded.unknownIds() ),
                         "Open palette", JOptionPane.WARNING_MESSAGE ) ;
             }

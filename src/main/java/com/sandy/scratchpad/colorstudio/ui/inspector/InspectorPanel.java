@@ -5,6 +5,15 @@ import com.sandy.scratchpad.colorstudio.colorwheel.HueFamily ;
 import com.sandy.scratchpad.colorstudio.colorwheel.palette.PaletteColor ;
 import com.sandy.scratchpad.colorstudio.model.StudioModel ;
 import com.sandy.scratchpad.colorstudio.model.event.ModelEvent ;
+import com.sandy.scratchpad.colorstudio.model.ColorInfo ;
+import com.sandy.scratchpad.colorstudio.core.mixing.MixingModels ;
+import com.sandy.scratchpad.colorstudio.core.mixing.ResolvedColor ;
+import com.sandy.scratchpad.colorstudio.core.palette.ColorRef ;
+import com.sandy.scratchpad.colorstudio.core.palette.Ingredient ;
+import com.sandy.scratchpad.colorstudio.core.palette.Mix ;
+import com.sandy.scratchpad.colorstudio.core.palette.RecipeResolver ;
+import java.util.ArrayList ;
+import java.util.List ;
 import com.sandy.scratchpad.colorstudio.ui.StudioActions ;
 import com.sandy.scratchpad.colorstudio.ui.common.PlaceholderBody ;
 import com.sandy.scratchpad.colorstudio.ui.common.SectionPanel ;
@@ -26,8 +35,10 @@ import java.awt.GridLayout ;
  * <pre>
  *  ( swatch ) Name           Hex      Family   L          [Add to palette]
  *             Supply paint   r        θ                   [Add to mix    ]
+ *             (mix recipe)
  * </pre>
- * The swatch shows the paint's true colour. Mix recipes are added in M4.
+ * The swatch shows the colour's true appearance: a circle for a paint, a
+ * rounded square for a mix.
  */
 public class InspectorPanel extends SectionPanel {
 
@@ -49,6 +60,8 @@ public class InspectorPanel extends SectionPanel {
     private final JLabel r      = value() ;
     private final JLabel theta  = value() ;
     private final JLabel light  = value() ;
+    private final JLabel recipe = new JLabel() ;
+    private final JPanel recipeBox = new JPanel( new BorderLayout( 0, 4 ) ) ;
 
     public InspectorPanel( StudioModel model, StudioActions actions ) {
         super( "Inspector" ) ;
@@ -65,13 +78,11 @@ public class InspectorPanel extends SectionPanel {
         body.add( buildDetail(), DETAIL ) ;
         setBody( body ) ;
 
-        show( model.getSelectedPaint().orElse( null ) ) ;
+        show( model.getSelectedInfo().orElse( null ) ) ;
         model.addListener( e -> {
-            if( e instanceof ModelEvent.SelectionChanged || e instanceof ModelEvent.SupplyLoaded ) {
-                show( model.getSelectedPaint().orElse( null ) ) ;
-            }
-            else if( e instanceof ModelEvent.PaletteChanged ) {
-                showMembership() ;
+            if( e instanceof ModelEvent.SelectionChanged || e instanceof ModelEvent.SupplyLoaded
+                || e instanceof ModelEvent.PaletteChanged ) {
+                show( model.getSelectedInfo().orElse( null ) ) ;
             }
         } ) ;
     }
@@ -85,7 +96,11 @@ public class InspectorPanel extends SectionPanel {
         titles.add( Box.createVerticalGlue() ) ;
         titles.add( name ) ;
         titles.add( source ) ;
+        titles.add( recipeBox ) ;
         titles.add( Box.createVerticalGlue() ) ;
+        name     .setAlignmentX( LEFT_ALIGNMENT ) ;
+        source   .setAlignmentX( LEFT_ALIGNMENT ) ;
+        recipeBox.setAlignmentX( LEFT_ALIGNMENT ) ;
 
         JPanel identity = new JPanel( new BorderLayout( 12, 0 ) ) ;
         identity.add( swatch, BorderLayout.WEST ) ;
@@ -99,14 +114,22 @@ public class InspectorPanel extends SectionPanel {
         grid.add( field( "θ (hue)",        theta  ) ) ;
         grid.add( new JPanel() ) ;
 
+        // A mix's recipe sits under its name, so the values keep their width
+        recipe.setVerticalAlignment( JLabel.TOP ) ;
+        recipe.putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
+        recipeBox.setBorder( BorderFactory.createEmptyBorder( 4, 0, 0, 0 ) ) ;
+        recipeBox.add( recipe, BorderLayout.CENTER ) ;
+
+        JPanel values = grid ;
+
         JPanel buttons = new JPanel( new GridLayout( 2, 1, 0, 8 ) ) ;
         buttons.add( addToPalette ) ;
         buttons.add( addToMix ) ;
 
         // Each block keeps its preferred height, centred vertically in the strip
-        JPanel row = new JPanel( new BorderLayout( 24, 0 ) ) ;
+        JPanel row = new JPanel( new BorderLayout( 18, 0 ) ) ;
         row.add( top( identity ), BorderLayout.WEST ) ;
-        row.add( top( grid ),     BorderLayout.CENTER ) ;
+        row.add( top( values ),   BorderLayout.CENTER ) ;
         row.add( top( buttons ),  BorderLayout.EAST ) ;
 
         JPanel detail = new JPanel( new BorderLayout() ) ;
@@ -122,21 +145,57 @@ public class InspectorPanel extends SectionPanel {
         return p ;
     }
 
-    private void show( PaletteColor c ) {
-        if( c == null ) {
+    private void show( ColorInfo info ) {
+        if( info == null ) {
             cards.show( body, EMPTY ) ;
             return ;
         }
-        swatch.setIcon( SwatchIcon.circle( SWATCH, c.getRgb().toAwtColor() ) ) ;
-        name  .setText( c.getName() ) ;
-        source.setText( "Supply paint" ) ;
-        hex   .setText( c.getRgb().toHex() ) ;
-        family.setText( HueFamily.of( c.getTheta() ).getDisplayName() ) ;
-        r     .setText( String.format( "%.2f", c.getR() ) ) ;
-        theta .setText( String.format( "%d°", Math.round( c.getTheta() ) ) ) ;
-        light .setText( String.format( "%.2f", c.getLightness() ) ) ;
+        ResolvedColor c = info.color() ;
+        swatch.setIcon( SwatchIcon.of( SWATCH, c.rgb().toAwtColor(), info.isMix() ) ) ;
+        name  .setText( info.name() ) ;
+        source.setText( info.isMix() ? "Custom mix · " + MixingModels.byId( info.mix().modelId() ).displayName().toLowerCase()
+                                     : "Supply paint" ) ;
+        hex   .setText( c.rgb().toHex() ) ;
+        family.setText( HueFamily.of( c.theta() ).getDisplayName() ) ;
+        r     .setText( String.format( "%.2f", c.r() ) ) ;
+        theta .setText( String.format( "%d°", Math.round( c.theta() ) ) ) ;
+        light .setText( String.format( "%.2f", c.lightness() ) ) ;
+
+        recipeBox.setVisible( info.isMix() ) ;
+        if( info.isMix() ) recipe.setText( recipeHtml( info.mix() ) ) ;
+
         showMembership() ;
         cards.show( body, DETAIL ) ;
+    }
+
+    /** "2 pt Ultramarine", one line each; with nested mixes, the shares in supply paints too. */
+    private String recipeHtml( Mix mix ) {
+        StringBuilder b = new StringBuilder( "<html><div style='width:200px'>" ) ;
+        List<String> lines = new ArrayList<>() ;
+        for( Ingredient i : mix.recipe() ) {
+            lines.add( i.parts() + " pt " + model.displayName( i.ref() )
+                       + ( i.ref() instanceof ColorRef.MixRef ? " <i>(mix)</i>" : "" ) ) ;
+        }
+        if( lines.size() > 3 ) {                // the strip is short: keep it to a few lines
+            int more = lines.size() - 2 ;
+            lines = new ArrayList<>( lines.subList( 0, 2 ) ) ;
+            lines.add( "… and " + more + " more" ) ;
+        }
+        if( mix.strength() < 1 ) lines.add( "thinned to " + Math.round( mix.strength() * 100 ) + "% strength" ) ;
+        b.append( String.join( "<br>", lines ) ).append( "<br>" ) ;
+        boolean nested = mix.recipe().stream().anyMatch( i -> i.ref() instanceof ColorRef.MixRef ) ;
+        if( nested ) {
+            try {
+                List<String> bits = new ArrayList<>() ;
+                RecipeResolver.supplyShares( mix.recipe(), model.getPalette().mixes() )
+                              .forEach( ( n, share ) -> bits.add( Math.round( share * 100 ) + "% " + n ) ) ;
+                b.append( "= " ).append( String.join( ", ", bits ) ) ;
+            }
+            catch( IllegalArgumentException e ) {
+                // unresolvable: the lines above say enough
+            }
+        }
+        return b.append( "</div></html>" ).toString() ;
     }
 
     private void showMembership() {

@@ -36,6 +36,11 @@ public class SwatchIcon implements Icon {
         return new SwatchIcon( size, () -> fill, Shape.CIRCLE ) ;
     }
 
+    /** Mixes are drawn as rounded squares everywhere, paints as circles. */
+    public static SwatchIcon of( int size, Color fill, boolean mix ) {
+        return new SwatchIcon( size, () -> fill, mix ? Shape.ROUNDED_SQUARE : Shape.CIRCLE ) ;
+    }
+
     @Override
     public void paintIcon( Component c, Graphics g0, int x, int y ) {
         Graphics2D g = (Graphics2D) g0.create() ;

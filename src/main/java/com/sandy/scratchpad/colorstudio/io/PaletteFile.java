@@ -5,14 +5,18 @@ import com.fasterxml.jackson.core.JsonProcessingException ;
 import com.fasterxml.jackson.databind.DeserializationFeature ;
 import com.fasterxml.jackson.databind.ObjectMapper ;
 import com.fasterxml.jackson.databind.SerializationFeature ;
+import com.sandy.scratchpad.colorstudio.core.mixing.MixingModels ;
 import com.sandy.scratchpad.colorstudio.core.palette.ColorRef ;
 import com.sandy.scratchpad.colorstudio.core.palette.CustomPalette ;
+import com.sandy.scratchpad.colorstudio.core.palette.Ingredient ;
+import com.sandy.scratchpad.colorstudio.core.palette.Mix ;
 
 import java.io.File ;
 import java.io.IOException ;
 import java.nio.file.Files ;
 import java.nio.file.StandardCopyOption ;
 import java.util.ArrayList ;
+import java.util.LinkedHashMap ;
 import java.util.List ;
 import java.util.Map ;
 import java.util.function.Predicate ;
@@ -24,12 +28,18 @@ import java.util.function.Predicate ;
  *   "version" : 1,
  *   "name"    : "landscape-dusk",
  *   "members" : [ "Ultramarine", "Burnt Sienna", "mix:1" ],
- *   "mixes"   : [ ]
+ *   "mixes"   : [ {
+ *     "id" : "mix:1", "name" : "Dusk grey", "model" : "wheel-vector",
+ *     "recipe" : [ { "id" : "Ultramarine", "parts" : 2 }, { "id" : "Burnt Sienna", "parts" : 1 } ],
+ *     "strength" : 0.4
+ *   } ]
  * }
  * </pre>
- * Members are colour ids (see {@link ColorRef}). Mixes used by members are
- * embedded from M4, so the file stands alone. Derived values (hex, r,
- * theta) are never written.
+ * "strength" (thinned with water, 1 = from the tube) is written only for a
+ * diluted mix. Members and recipe entries are colour ids (see {@link ColorRef}). Every
+ * mix the members need is embedded, so the file stands alone. Derived
+ * values (hex, r, theta) are never written: they are worked out again from
+ * the recipes on load.
  */
 public final class PaletteFile {
 
@@ -40,7 +50,13 @@ public final class PaletteFile {
     public record Loaded( String name, CustomPalette palette, List<String> unknownIds ) {}
 
     @JsonInclude( JsonInclude.Include.ALWAYS )
-    record Dto( int version, String name, List<String> members, List<Map<String, Object>> mixes ) {}
+    record Dto( int version, String name, List<String> members, List<MixDto> mixes ) {}
+
+    /** strength is left out (null) for an undiluted mix. */
+    record MixDto( String id, String name, String model, List<PartDto> recipe,
+                   @JsonInclude( JsonInclude.Include.NON_NULL ) Double strength ) {}
+
+    record PartDto( String id, int parts ) {}
 
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable( SerializationFeature.INDENT_OUTPUT )
@@ -49,9 +65,10 @@ public final class PaletteFile {
     private PaletteFile() {}
 
     /**
-     * @param isKnown true for colour ids that exist (supply paint names, and
-     *                mix ids defined in the file from M4); other members are
-     *                dropped and reported in {@link Loaded#unknownIds()}
+     * @param isKnown true for supply paint names that exist. Members that
+     *                are unknown paints, and mixes that use one (directly or
+     *                through another mix), are dropped and reported in
+     *                {@link Loaded#unknownIds()}
      */
     public static Loaded read( File file, Predicate<String> isKnown ) throws IOException {
         Dto dto ;
@@ -70,16 +87,67 @@ public final class PaletteFile {
                                    + dto.version() + ", this one reads up to " + VERSION + ")" ) ;
         }
 
+        List<String>     unknown = new ArrayList<>() ;
+        Map<String, Mix> mixes   = readMixes( dto.mixes(), isKnown, unknown ) ;
+
         List<ColorRef> members = new ArrayList<>() ;
-        List<String>   unknown = new ArrayList<>() ;
         for( String id : dto.members() == null ? List.<String>of() : dto.members() ) {
             if( id == null || id.isBlank() ) continue ;
             ColorRef ref = ColorRef.of( id ) ;
-            if( !isKnown.test( id ) )    unknown.add( id ) ;
+            boolean known = ref instanceof ColorRef.MixRef ? mixes.containsKey( id ) : isKnown.test( id ) ;
+            if( !known ) {
+                if( !unknown.contains( id ) ) unknown.add( id ) ;
+            }
             else if( !members.contains( ref ) ) members.add( ref ) ;
         }
         String name = dto.name() == null || dto.name().isBlank() ? nameFromFile( file ) : dto.name() ;
-        return new Loaded( name, new CustomPalette( members ), unknown ) ;
+        return new Loaded( name, new CustomPalette( members, mixes ), unknown ) ;
+    }
+
+    /**
+     * The usable mixes: well-formed, every paint known, every nested mix
+     * usable too. Mixes caught in a cycle never become usable. Problems are
+     * added to {@code unknown} as "mix name (reason)".
+     */
+    private static Map<String, Mix> readMixes( List<MixDto> dtos, Predicate<String> isKnown, List<String> unknown ) {
+        Map<String, Mix> parsed = new LinkedHashMap<>() ;
+        for( MixDto d : dtos == null ? List.<MixDto>of() : dtos ) {
+            try {
+                List<Ingredient> recipe = new ArrayList<>() ;
+                for( PartDto p : d.recipe() == null ? List.<PartDto>of() : d.recipe() ) {
+                    recipe.add( new Ingredient( ColorRef.of( p.id() ), p.parts() ) ) ;
+                }
+                Mix m = new Mix( d.id(), d.name() == null || d.name().isBlank() ? d.id() : d.name(),
+                                 MixingModels.byId( d.model() ).id(), recipe,
+                                 d.strength() == null ? 1.0 : d.strength() ) ;
+                if( parsed.putIfAbsent( m.id(), m ) != null ) unknown.add( d.id() + " (defined twice)" ) ;
+            }
+            catch( RuntimeException e ) {
+                unknown.add( ( d.id() == null ? "a mix" : d.id() ) + " (" + e.getMessage() + ")" ) ;
+            }
+        }
+
+        // Accept mixes whose ingredients are all known paints or accepted mixes, until nothing changes
+        Map<String, Mix> usable = new LinkedHashMap<>() ;
+        boolean progress = true ;
+        while( progress ) {
+            progress = false ;
+            for( Mix m : parsed.values() ) {
+                if( usable.containsKey( m.id() ) ) continue ;
+                boolean ok = m.recipe().stream().allMatch( i ->
+                        i.ref() instanceof ColorRef.MixRef ? usable.containsKey( i.ref().id() ) : isKnown.test( i.ref().id() ) ) ;
+                if( ok ) {
+                    usable.put( m.id(), m ) ;
+                    progress = true ;
+                }
+            }
+        }
+        for( Mix m : parsed.values() ) {
+            if( !usable.containsKey( m.id() ) ) {
+                unknown.add( m.name() + " (uses a colour that is missing, or a mix that uses itself)" ) ;
+            }
+        }
+        return usable ;
     }
 
     /**
@@ -89,7 +157,13 @@ public final class PaletteFile {
     public static void write( File file, String name, CustomPalette palette ) throws IOException {
         List<String> ids = new ArrayList<>() ;
         for( ColorRef ref : palette.members() ) ids.add( ref.id() ) ;
-        Dto dto = new Dto( VERSION, name, ids, List.of() ) ;
+        List<MixDto> mixes = new ArrayList<>() ;
+        for( Mix m : palette.mixList() ) {
+            List<PartDto> recipe = new ArrayList<>() ;
+            for( Ingredient i : m.recipe() ) recipe.add( new PartDto( i.ref().id(), i.parts() ) ) ;
+            mixes.add( new MixDto( m.id(), m.name(), m.modelId(), recipe, m.strength() < 1 ? m.strength() : null ) ) ;
+        }
+        Dto dto = new Dto( VERSION, name, ids, mixes ) ;
 
         File dir = file.getAbsoluteFile().getParentFile() ;
         File tmp = File.createTempFile( ".palette-", ".tmp", dir ) ;

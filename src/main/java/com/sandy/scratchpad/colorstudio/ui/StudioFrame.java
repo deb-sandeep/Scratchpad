@@ -66,7 +66,7 @@ public class StudioFrame extends JFrame implements StudioActions.Host {
         StudioActions actions = new StudioActions( model, themes, this ) ;
 
         col1Split  = vertical( new ColourSpacePanel( model, actions ), new InspectorPanel( model, actions ), 1.0 ) ;   // inspector keeps its height
-        col2Split  = vertical( new ImagePanel(), new MixingPanel(), 0.55 ) ;
+        col2Split  = vertical( new ImagePanel(), new MixingPanel( model ), 0.55 ) ;
         innerSplit = horizontal( col2Split, new PaletteListPanel( model ), 1.0 ) ;   // column 3 keeps its width on resize
         outerSplit = horizontal( col1Split, innerSplit, 0.5 ) ;
 

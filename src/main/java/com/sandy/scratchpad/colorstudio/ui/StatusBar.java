@@ -13,8 +13,7 @@ import java.awt.FlowLayout ;
 
 /**
  * Bottom strip: supply count · palette count (mixes) · custom-mix count on
- * the left, the selected colour on the right. The custom-mix count becomes
- * live in M4.
+ * the left, the selected colour on the right.
  */
 public class StatusBar extends JPanel {
 
@@ -41,7 +40,6 @@ public class StatusBar extends JPanel {
 
         showSupply( model.getSupply().getAll().size() ) ;
         showPalette( model ) ;
-        mixes   .setText( "0 custom mixes defined" ) ;
         showSelected( model ) ;
 
         model.addListener( e -> {
@@ -60,11 +58,13 @@ public class StatusBar extends JPanel {
     private void showPalette( StudioModel model ) {
         int n = model.getPalette().size() ;
         palette.setText( n + ( n == 1 ? " colour" : " colours" ) + " (" + model.getPalette().mixCount() + " mixes)" ) ;
+        int defined = model.getPalette().mixes().size() ;
+        mixes.setText( defined + ( defined == 1 ? " custom mix defined" : " custom mixes defined" ) ) ;
     }
 
     private void showSelected( StudioModel model ) {
         String id = model.getSelection() ;
-        selected.setText( "Selected: " + ( id == null ? "—" : id ) ) ;
+        selected.setText( "Selected: " + model.describe( id ).map( c -> c.name() + ( c.isMix() ? " (mix)" : "" ) ).orElse( "—" ) ) ;
     }
 
     private void showSupply( int count ) {

@@ -29,7 +29,8 @@ public final class StudioActions {
     public enum Id {
         NEW_PALETTE, OPEN_PALETTE, SAVE_PALETTE, SAVE_PALETTE_AS,
         OPEN_SESSION, SAVE_SESSION,
-        ADD_TO_PALETTE, REMOVE_FROM_PALETTE, ADD_TO_MIX,
+        ADD_TO_PALETTE, REMOVE_FROM_PALETTE,
+        ADD_TO_MIX, ADD_MIX_TO_PALETTE, UPDATE_MIX, LOAD_MIX, CLEAR_MIX,
         UNDO, REDO,
         THEME_LIGHT, THEME_DARK,
         EXIT, ABOUT
@@ -63,11 +64,30 @@ public final class StudioActions {
                                 () -> addSelected( model ) ) ;
         Action remove = define( Id.REMOVE_FROM_PALETTE, "Remove selected from palette", null,
                                 () -> removeSelected( model ) ) ;
-        notYet( Id.ADD_TO_MIX, "Add selected to mix", null, "M4" ) ;
-        followSelection( add, remove, model ) ;
+        Action toMix   = define( Id.ADD_TO_MIX,         "Add selected to mix",           key( KeyEvent.VK_M, MENU | SHIFT ),
+                                 () -> { String id = model.getSelection() ; if( id != null ) model.addToMix( ColorRef.of( id ) ) ; } ) ;
+        Action saveMix = define( Id.ADD_MIX_TO_PALETTE, "Add live mix to palette",       null, model::addLiveMixToPalette ) ;
+        Action update  = define( Id.UPDATE_MIX,         "Update the mix being edited",   null, model::updateEditedMix ) ;
+        Action loadMix = define( Id.LOAD_MIX,           "Edit selected mix in the mixing pane", null,
+                                 () -> model.loadMixIntoPane( model.getSelection() ) ) ;
+        Action clear   = define( Id.CLEAR_MIX,          "Clear mixing pane",             null,
+                                 () -> model.setMixing( model.getMixing().cleared() ) ) ;
+        Runnable follow = () -> {
+            followSelection( add, remove, model ) ;
+            String sel = model.getSelection() ;
+            toMix  .setEnabled( model.canAddToMix( sel ) ) ;
+            boolean editing = model.getEditedMix().isPresent() ;
+            saveMix.setEnabled( model.getLiveMix().isPresent() && model.liveMixInPalette().isEmpty() ) ;
+            saveMix.putValue( Action.NAME, editing ? "Save live mix as a new mix" : "Add live mix to palette" ) ;
+            update .setEnabled( model.editedMixChanged() && model.whyCannotUpdate() == null ) ;
+            loadMix.setEnabled( model.getPalette().mix( sel == null ? "" : sel ).isPresent() ) ;
+            clear  .setEnabled( !model.getMixing().isEmpty() ) ;
+        } ;
+        follow.run() ;
         model.addListener( e -> {
-            if( e instanceof ModelEvent.SelectionChanged || e instanceof ModelEvent.PaletteChanged ) {
-                followSelection( add, remove, model ) ;
+            if( e instanceof ModelEvent.SelectionChanged || e instanceof ModelEvent.PaletteChanged
+                || e instanceof ModelEvent.MixingChanged ) {
+                follow.run() ;
             }
         } ) ;
 

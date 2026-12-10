@@ -4,8 +4,16 @@ import com.sandy.scratchpad.colorstudio.colorwheel.WheelPoint ;
 import com.sandy.scratchpad.colorstudio.colorwheel.palette.PaletteColor ;
 import com.sandy.scratchpad.colorstudio.colorwheel.palette.PaletteManager ;
 import com.sandy.scratchpad.colorstudio.core.gamut.Gamut ;
+import com.sandy.scratchpad.colorstudio.core.mixing.ColorResolver ;
+import com.sandy.scratchpad.colorstudio.core.mixing.Dilution ;
+import com.sandy.scratchpad.colorstudio.core.mixing.MixExplainer ;
+import com.sandy.scratchpad.colorstudio.core.mixing.MixingModel ;
+import com.sandy.scratchpad.colorstudio.core.mixing.MixingModels ;
+import com.sandy.scratchpad.colorstudio.core.mixing.ResolvedColor ;
 import com.sandy.scratchpad.colorstudio.core.palette.ColorRef ;
 import com.sandy.scratchpad.colorstudio.core.palette.CustomPalette ;
+import com.sandy.scratchpad.colorstudio.core.palette.Ingredient ;
+import com.sandy.scratchpad.colorstudio.core.palette.Mix ;
 import com.sandy.scratchpad.colorstudio.model.command.CommandStack ;
 import com.sandy.scratchpad.colorstudio.model.command.PaletteEditCommand ;
 import com.sandy.scratchpad.colorstudio.model.event.ModelEvent ;
@@ -26,18 +34,18 @@ import java.util.function.UnaryOperator ;
  *
  * Two kinds of state:
  * <ul>
- *   <li><b>Document state</b> (the custom palette; mixes from M4) changes
+ *   <li><b>Document state</b> (the custom palette and its mixes) changes
  *       only through commands on {@link #getCommands()}, so it can be undone.
  *       It is "dirty" while it differs from what was last opened or saved,
  *       so undoing back to the saved state clears the unsaved marker.</li>
- *   <li><b>View state</b> (selection, filter, view settings) is set
- *       directly; it is not undoable.</li>
+ *   <li><b>View state</b> (selection, filter, view settings) and the
+ *       mixing pane are set directly; they are not undoable.</li>
  * </ul>
  *
- * Colours are identified by id. A supply paint's id is its name.
+ * Colours are identified by id. A supply paint's id is its name; a mix's
+ * is "mix:N". {@link #resolve} turns any of them into an actual colour.
  *
- * Grows milestone by milestone: mixes and mixing state (M4),
- * target (M5), sessions (M6), image state (M7+).
+ * Grows milestone by milestone: target (M5), sessions (M6), image state (M7+).
  *
  * Not thread-safe: use it on the Swing event thread only.
  */
@@ -57,6 +65,11 @@ public class StudioModel {
     private String         paletteName  = UNTITLED ;
     private File           paletteFile  = null ;
     private Gamut          gamut        = Gamut.EMPTY ;
+    private ColorResolver  resolver     = newResolver( CustomPalette.EMPTY ) ;
+
+    private MixingState    mixing       = MixingState.EMPTY ;
+    private ResolvedColor  liveFull     = null ;   // straight from the tube
+    private ResolvedColor  live         = null ;   // at the pane's strength
 
     public static final String UNTITLED = "Untitled" ;
 
@@ -87,11 +100,13 @@ public class StudioModel {
 
     public void setSupply( PaletteManager supply ) {
         this.supply = supply ;
+        resolver    = newResolver( palette ) ;
         fire( new ModelEvent.SupplyLoaded( supply.getAll().size() ) ) ;
-        if( selected != null && findPaint( selected ).isEmpty() ) setSelection( null ) ;
+        if( selected != null && describe( selected ).isEmpty() ) setSelection( null ) ;
         refreshMatching() ;
         gamut = computeGamut( palette ) ;
         fire( new ModelEvent.PaletteChanged( palette ) ) ;
+        refreshLiveMix() ;
     }
 
     /** The supply paint with this id (its name). */
@@ -103,6 +118,24 @@ public class StudioModel {
         return Optional.empty() ;
     }
 
+    /** The actual colour of a paint or mix; empty if it can't be worked out. */
+    public Optional<ResolvedColor> resolve( ColorRef ref ) {
+        return ref == null ? Optional.empty() : resolver.resolve( ref ) ;
+    }
+
+    /** Everything to show about a colour id (paint name or "mix:N"); empty if unknown. */
+    public Optional<ColorInfo> describe( String id ) {
+        if( id == null ) return Optional.empty() ;
+        ColorRef ref = ColorRef.of( id ) ;
+        Mix      mix = ref instanceof ColorRef.MixRef ? palette.mix( id ).orElse( null ) : null ;
+        return resolve( ref ).map( c -> new ColorInfo( ref, displayName( ref ), c, mix ) ) ;
+    }
+
+    /** Resolves colours for this palette's mixes. */
+    public ColorResolver getResolver() {
+        return resolver ;
+    }
+
     // ---------------- Selection ----------------
 
     /** Id of the selected colour, or null. */
@@ -112,6 +145,11 @@ public class StudioModel {
 
     public Optional<PaletteColor> getSelectedPaint() {
         return findPaint( selected ) ;
+    }
+
+    /** The selected paint or mix. */
+    public Optional<ColorInfo> getSelectedInfo() {
+        return describe( selected ) ;
     }
 
     public void setSelection( String colorId ) {
@@ -192,9 +230,10 @@ public class StudioModel {
         editPalette( "Move " + displayName( palette.members().get( from ) ), p -> p.withMoved( from, to ) ) ;
     }
 
-    /** Name to show for a colour. */
+    /** Name to show for a colour: a paint's name, a mix's given name. */
     public String displayName( ColorRef ref ) {
-        return ref.id() ;   // Paint ids are names; mixes get names in M4
+        if( ref instanceof ColorRef.MixRef ) return palette.mix( ref.id() ).map( Mix::name ).orElse( ref.id() ) ;
+        return ref.id() ;
     }
 
     /**
@@ -203,10 +242,14 @@ public class StudioModel {
      */
     public void applyPalette( CustomPalette p ) {
         boolean wasDirty = isPaletteDirty() ;
-        palette = p ;
-        gamut   = computeGamut( p ) ;
+        palette  = p ;
+        resolver = newResolver( p ) ;
+        gamut    = computeGamut( p ) ;
+        if( selected != null && describe( selected ).isEmpty() ) setSelection( null ) ;   // e.g. a mix undone away
         fire( new ModelEvent.PaletteChanged( p ) ) ;
         if( wasDirty != isPaletteDirty() ) fireDocument() ;
+        dropUnresolvedIngredients() ;
+        refreshLiveMix() ;
     }
 
     /**
@@ -250,11 +293,240 @@ public class StudioModel {
     private List<WheelPoint> wheelPoints( CustomPalette p ) {
         List<WheelPoint> pts = new ArrayList<>() ;
         for( ColorRef ref : p.members() ) {
-            if( ref instanceof ColorRef.PaintRef paint ) {
-                findPaint( paint.name() ).ifPresent( c -> pts.add( c.toWheelPoint() ) ) ;
-            }
+            resolver.resolve( ref ).ifPresent( c -> pts.add( c.wheelPoint() ) ) ;
         }
         return pts ;
+    }
+
+    private ColorResolver newResolver( CustomPalette p ) {
+        return new ColorResolver( this::findPaint, p.mixes() ) ;
+    }
+
+    // ---------------- Mixing pane ----------------
+
+    public MixingState getMixing() {
+        return mixing ;
+    }
+
+    /** The live mix's colour at the pane's strength; empty while the pane is empty. */
+    public Optional<ResolvedColor> getLiveMix() {
+        return Optional.ofNullable( live ) ;
+    }
+
+    /** The live mix straight from the tube, before any water; empty while the pane is empty. */
+    public Optional<ResolvedColor> getLiveMixFull() {
+        return Optional.ofNullable( liveFull ) ;
+    }
+
+    public MixingModel getMixingModel() {
+        return MixingModels.byId( mixing.modelId() ) ;
+    }
+
+    public void setMixing( MixingState state ) {
+        if( state.equals( mixing ) ) return ;
+        mixing = state ;
+        refreshLiveMix() ;
+    }
+
+    /**
+     * Adds one part of a colour to the pane (a new well, or one more part).
+     *
+     * @return false if it couldn't be added: unknown colour, or no free well
+     */
+    public boolean addToMix( ColorRef ref ) {
+        if( resolve( ref ).isEmpty() ) return false ;
+        MixingState after = mixing.withAdded( ref ) ;
+        if( after.equals( mixing ) ) return false ;
+        setMixing( after ) ;
+        return true ;
+    }
+
+    /** True if the colour can go into the pane now. */
+    public boolean canAddToMix( String id ) {
+        if( id == null || describe( id ).isEmpty() ) return false ;
+        return !mixing.isFull() || mixing.indexOf( ColorRef.of( id ) ) >= 0 ;
+    }
+
+    /** Puts a saved mix's recipe, name and model into the pane, to adjust it or use it as a start. */
+    public void loadMixIntoPane( String mixId ) {
+        // An automatic name is left blank, so it follows the recipe as it is edited
+        palette.mix( mixId ).ifPresent( m -> setMixing( new MixingState( m.recipe(), hasAutoName( m ) ? "" : m.name(),
+                                                                         m.modelId(), m.strength(), m.id() ) ) ) ;
+    }
+
+    /** The name the live mix will get: the typed one, or one made from the recipe. */
+    public String liveMixName() {
+        if( !mixing.name().isBlank() ) return mixing.name().trim() ;
+        String auto = autoMixName( mixing.ingredients() ) ;
+        return mixing.strength() < 1 ? auto + " (" + Math.round( mixing.strength() * 100 ) + "%)" : auto ;
+    }
+
+    /** The saved mix the pane is editing, if any. */
+    public Optional<Mix> getEditedMix() {
+        return mixing.editingMixId() == null ? Optional.empty() : palette.mix( mixing.editingMixId() ) ;
+    }
+
+    /**
+     * The edited mix as the pane would save it (same id), or empty if not
+     * editing, the pane is empty, or the recipe uses the mix itself.
+     */
+    private Optional<Mix> editedMixFromPane() {
+        if( live == null || whyCannotUpdate() != null ) return Optional.empty() ;
+        return getEditedMix().map( m -> new Mix( m.id(), liveMixName(), mixing.modelId(), mixing.ingredients(), mixing.strength() ) ) ;
+    }
+
+    /** True if the pane differs from the saved mix it is editing (name, recipe, strength or model). */
+    public boolean editedMixChanged() {
+        Optional<Mix> m = getEditedMix() ;
+        if( m.isEmpty() || live == null ) return false ;
+        return !m.get().name().equals( liveMixName() ) || !m.get().modelId().equals( mixing.modelId() )
+               || !m.get().recipe().equals( mixing.ingredients() ) || m.get().strength() != mixing.strength() ;
+    }
+
+    /** Why the edited mix can't be updated now, or null if it can (or there's nothing to update). */
+    public String whyCannotUpdate() {
+        Optional<Mix> m = getEditedMix() ;
+        if( m.isEmpty() || live == null ) return null ;
+        if( palette.dependsOn( mixing.ingredients(), m.get().id() ) ) {
+            return "The recipe uses \"" + m.get().name() + "\" itself, so it can't replace it. Save it as a new mix instead." ;
+        }
+        return null ;
+    }
+
+    /**
+     * Undoable, one step: writes the pane (name, recipe, strength, model)
+     * into the saved mix it is editing, adding any missing sources. Mixes
+     * built on it change with it.
+     *
+     * @return false if not editing, nothing changed, or the recipe would use the mix itself
+     */
+    public boolean updateEditedMix() {
+        Optional<Mix> after = editedMixFromPane() ;
+        if( after.isEmpty() || !editedMixChanged() ) return false ;
+        Mix before = palette.mix( after.get().id() ).get() ;
+        String name = "Update mix " + after.get().name() ;
+        if( !before.name().equals( after.get().name() ) && before.recipe().equals( after.get().recipe() )
+            && before.strength() == after.get().strength() && before.modelId().equals( after.get().modelId() ) ) {
+            name = "Rename mix " + before.name() + " to " + after.get().name() ;
+        }
+        commands.execute( new PaletteEditCommand( this, name, palette, palette.withMixReplaced( after.get() ) ) ) ;
+        return true ;
+    }
+
+    /**
+     * Undoable: gives the mix the pane is editing the name typed in the pane,
+     * leaving any other unsaved changes (parts, strength, model) pending. A
+     * blank name goes back to the one made from the saved mix's recipe.
+     *
+     * @return false if not editing a mix or the name is unchanged
+     */
+    public boolean renameEditedMix() {
+        Optional<Mix> m = getEditedMix() ;
+        if( m.isEmpty() ) return false ;
+        String typed = mixing.name().trim() ;
+        String name  = typed.isEmpty() ? autoNameOf( m.get() ) : typed ;
+        if( name.equals( m.get().name() ) ) return false ;
+        renameMix( m.get().id(), name ) ;
+        setMixing( mixing.withName( typed ) ) ;   // blank stays blank, so the name keeps following the recipe
+        return true ;
+    }
+
+    /** Undoable: renames a saved mix. Does nothing for a blank or unchanged name. */
+    public void renameMix( String mixId, String newName ) {
+        Optional<Mix> m = palette.mix( mixId ) ;
+        if( m.isEmpty() || newName == null || newName.isBlank() || newName.trim().equals( m.get().name() ) ) return ;
+        Mix renamed = new Mix( m.get().id(), newName.trim(), m.get().modelId(), m.get().recipe(), m.get().strength() ) ;
+        commands.execute( new PaletteEditCommand( this, "Rename mix " + m.get().name() + " to " + renamed.name(),
+                                                  palette, palette.withMixReplaced( renamed ) ) ) ;
+        if( mixId.equals( mixing.editingMixId() ) ) setMixing( mixing.withName( renamed.name() ) ) ;
+    }
+
+    /** A palette mix that makes the same colour as the live mix, if there is one. */
+    public Optional<Mix> liveMixInPalette() {
+        if( mixing.isEmpty() ) return Optional.empty() ;
+        return palette.findSameRecipe( mixing.ingredients(), mixing.modelId(), mixing.strength() ) ;
+    }
+
+    /** The live mix's sources that "Add to palette" would add too. */
+    public List<ColorRef> liveMixMissingSources() {
+        return palette.missingSources( mixing.ingredients() ) ;
+    }
+
+    /** Two-level explanation of the live mix; empty while there is none. */
+    public Optional<MixExplainer.Explanation> explainLiveMix() {
+        if( live == null ) return Optional.empty() ;
+        return Optional.of( MixExplainer.explain( mixing.ingredients(), liveFull, live, mixing.strength(),
+                                                  getMixingModel(), resolver, this::displayName ) ) ;
+    }
+
+    /**
+     * Undoable, one step: adds the live mix to the palette as a new mix,
+     * with any of its sources that are not members yet. Selects the new mix.
+     *
+     * @return the new mix's id, or null if there is no live mix or it is already in the palette
+     */
+    public String addLiveMixToPalette() {
+        if( live == null || liveMixInPalette().isPresent() ) return null ;   // no two mixes with the same recipe
+        int  sources = liveMixMissingSources().size() ;
+        Mix  mix     = new Mix( palette.nextMixId(), uniqueMixName( liveMixName() ), mixing.modelId(), mixing.ingredients(), mixing.strength() ) ;
+        String name  = "Add mix " + mix.name() + ( sources > 0 ? " (+" + sources + ( sources == 1 ? " source)" : " sources)" ) : "" ) ;
+        commands.execute( new PaletteEditCommand( this, name, palette, palette.withMix( mix ) ) ) ;
+        setMixing( mixing.withName( hasAutoName( mix ) ? "" : mix.name() ).editing( mix.id() ) ) ;   // the pane now edits what it saved
+        setSelection( mix.id() ) ;
+        return mix.id() ;
+    }
+
+    /** The name, or "name (2)", "name (3)", … if a saved mix already has it. */
+    private String uniqueMixName( String name ) {
+        java.util.Set<String> taken = new java.util.HashSet<>() ;
+        for( Mix m : palette.mixList() ) taken.add( m.name() ) ;
+        if( !taken.contains( name ) ) return name ;
+        for( int n = 2; ; n++ ) {
+            if( !taken.contains( name + " (" + n + ")" ) ) return name + " (" + n + ")" ;
+        }
+    }
+
+    /** Asks the wheel to point out a position briefly. */
+    public void requestLocate( WheelPoint p ) {
+        fire( new ModelEvent.LocateRequested( p ) ) ;
+    }
+
+    /** True if the mix still has the name made from its recipe (the user didn't type one). */
+    public boolean hasAutoName( Mix m ) {
+        return m.name().equals( autoNameOf( m ) ) ;
+    }
+
+    private String autoNameOf( Mix m ) {
+        String auto = autoMixName( m.recipe() ) ;
+        if( m.strength() < 1 ) auto += " (" + Math.round( m.strength() * 100 ) + "%)" ;
+        return auto ;
+    }
+
+    /** "Ultramarine + Burnt Sienna", "2 Ultramarine + 1 Burnt Sienna", or "Mix of 4 colours". */
+    public String autoMixName( List<Ingredient> recipe ) {
+        if( recipe.isEmpty() ) return "New mix" ;
+        if( recipe.size() == 1 ) return displayName( recipe.get( 0 ).ref() ) ;
+        if( recipe.size() > 3 ) return "Mix of " + recipe.size() + " colours" ;
+        boolean equal = recipe.stream().allMatch( i -> i.parts() == recipe.get( 0 ).parts() ) ;
+        List<String> bits = new ArrayList<>() ;
+        for( Ingredient i : recipe ) bits.add( ( equal ? "" : i.parts() + " " ) + displayName( i.ref() ) ) ;
+        return String.join( " + ", bits ) ;
+    }
+
+    /** Wells whose colour no longer exists (e.g. a mix undone away) are emptied. */
+    private void dropUnresolvedIngredients() {
+        MixingState kept = mixing ;
+        if( kept.editingMixId() != null && palette.mix( kept.editingMixId() ).isEmpty() ) kept = kept.editing( null ) ;
+        for( Ingredient i : mixing.ingredients() ) {
+            if( resolver.resolve( i.ref() ).isEmpty() ) kept = kept.withRemoved( i.ref() ) ;
+        }
+        mixing = kept ;
+    }
+
+    private void refreshLiveMix() {
+        liveFull = resolver.mix( mixing.ingredients(), getMixingModel() ).orElse( null ) ;
+        live     = liveFull == null ? null : Dilution.dilute( liveFull, mixing.strength() ) ;
+        fire( new ModelEvent.MixingChanged( mixing, live ) ) ;
     }
 
     // ---------------- View settings ----------------

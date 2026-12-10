@@ -1,6 +1,9 @@
 package com.sandy.scratchpad.colorstudio.model.event;
 
+import com.sandy.scratchpad.colorstudio.colorwheel.WheelPoint ;
+import com.sandy.scratchpad.colorstudio.core.mixing.ResolvedColor ;
 import com.sandy.scratchpad.colorstudio.core.palette.CustomPalette ;
+import com.sandy.scratchpad.colorstudio.model.MixingState ;
 import com.sandy.scratchpad.colorstudio.model.ViewSettings ;
 import com.sandy.scratchpad.colorstudio.model.WheelFilter ;
 
@@ -44,4 +47,15 @@ public sealed interface ModelEvent {
      * @param dirty true if the palette differs from what is in that file
      */
     record PaletteDocumentChanged( String name, File file, boolean dirty ) implements ModelEvent {}
+
+    /**
+     * The mixing pane changed (ingredients, parts, name or model), or the
+     * live mix's colour did (a palette or supply change).
+     *
+     * @param live the live mix's colour, or null with no (resolvable) ingredients
+     */
+    record MixingChanged( MixingState state, ResolvedColor live ) implements ModelEvent {}
+
+    /** Someone asked to point out a position on the wheel (e.g. "Locate on wheel"). */
+    record LocateRequested( WheelPoint point ) implements ModelEvent {}
 }

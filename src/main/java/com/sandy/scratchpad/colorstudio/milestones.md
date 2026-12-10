@@ -21,7 +21,7 @@ when a milestone starts or finishes.
 | M1  | Application shell and core plumbing    | Done        |
 | M2  | Colour space panel and inspector       | Done        |
 | M3  | Custom palette and gamut               | Done        |
-| M4  | Mixing pane                            | Not started |
+| M4  | Mixing pane                            | Done        |
 | M5  | Target and optimal-mix search          | Not started |
 | M6  | Sessions                               | Not started |
 | M7  | Image I: load, view, sample            | Not started |
@@ -138,7 +138,7 @@ Notes:
 - **Wheel gestures (added after M3).**
   - Click selects a paint.
   - Ctrl-click adds it to the palette.
-  - Ctrl-Shift-click adds it to the mix. Until M4 there is no mixing pane, so it only beeps.
+  - Ctrl-Shift-click adds one part of it to the mixing pane (beeps if every well is taken).
   - Right-click opens a menu: add or remove from the palette, add to mix, show only that hue
     family, copy hex, copy name.
   - Every gesture also selects the paint.
@@ -154,20 +154,101 @@ Notes:
 
 ## M4 — Mixing pane
 
-- [ ] `core.palette`: `Mix`, `Ingredient`, `RecipeResolver` (direct recipe → supply percentages), cycle check, `MissingSources` (followed through nested mixes)
-- [ ] `core.mixing`: `MixingModel`, `WheelVectorModel` (default), `LinearRgbModel`, `MixResult`
-- [ ] `model.MixingState`: ingredients, name, selected model; the live mix exists only here
-- [ ] `MixingPanel`: model selector, Clear, `IngredientRow`s (− / slider / + / "N pt · P%" / ×), `ProportionBar`, empty drop zone
-- [ ] Ingredients not in the palette: amber dashed row, ringed swatch, "Not in palette · + add"
-- [ ] `ResultBlock`: swatch, name field, hex · r · θ · family, two-level explanation, "Add to palette (+N sources)", Locate on wheel
-- [ ] Live-mix layer on the wheel; mix squares on the wheel; inspector Recipe box for mixes
-- [ ] Enable the `ADD_TO_MIX` action. It drives the Inspector "Add to mix" button, the wheel's Ctrl-Shift-click and its right-click menu item
-- [ ] Inspector "Add to mix"; drag and drop from the wheel or palette list into the mixing pane and the palette list
-- [ ] Mixes saved inside the palette file; r, θ and hex recomputed on load
+- [x] `core.palette`: `Mix`, `Ingredient`, `RecipeResolver` (direct recipe → supply percentages), cycle check, `MissingSources` (followed through nested mixes)
+- [x] `core.mixing`: `MixingModel`, `WheelVectorModel` (default), `LinearRgbModel`, `MixResult`
+- [x] `model.MixingState`: ingredients, name, selected model; the live mix exists only here
+- [x] `MixingPanel`: model selector, Clear, `MixingBoard` (drawn as a painter's palette: wells with − / parts / + / share / ×, mixing zone, proportion bar, drop target)
+- [x] Ingredients not in the palette: amber dashed row, ringed swatch, "Not in palette · + add"
+- [x] `ResultBlock`: swatch, name field, hex · r · θ · family, two-level explanation, "Add to palette (+N sources)", Locate on wheel
+- [x] Live-mix layer on the wheel; mix squares on the wheel; inspector Recipe box for mixes
+- [x] Enable the `ADD_TO_MIX` action. It drives the Inspector "Add to mix" button, the wheel's Ctrl-Shift-click and its right-click menu item
+- [x] Inspector "Add to mix"; drag and drop from the wheel or palette list into the mixing pane and the palette list
+- [x] Mixes saved inside the palette file; r, θ and hex recomputed on load
 
 **Done when:** you can mix paints and existing mixes, see the live result on
 the wheel, and add the mix (and any missing sources) to the palette as one
 undoable step. Recipes survive a save and reload.
+
+Notes:
+- **The pane is a painter's palette.**
+  - Colours sit in wells along the top. Under each well are its parts (− / +, or scroll over
+    the well) and its share. × removes it on hover, and clicking the well selects its colour.
+  - A colour not in the palette has an amber dashed ring and a "+ palette" link.
+  - The mixing zone in the middle shows dilution: the mix from all water (bare paper) on the
+    left to straight from the tube on the right. The puddle marks the strength you're working
+    at. Drag it, or scroll over the zone in 5% steps, to add or take away water.
+  - Strength is part of the mix: the live colour, its wheel position, its name ("… (23%)")
+    and saved mixes all carry it. The minimum is 5%.
+  - Dilution uses Beer–Lambert (a pigment layer over white paper), so a thin wash fades towards
+    the paper instead of greying. Some colours drift in hue as they thin (Burnt Sienna goes
+    more orange), and "Why?" reports the drift.
+  - On the wheel, the ingredient lines meet at a small ring (the tube-strength mix), and a
+    dotted line carries on to the diluted live mix.
+  - A proportion bar runs under the zone. A thumb hole on the left is decoration only.
+  - This replaced the planned ingredient rows with sliders.
+- **Result column.** Swatch and name field (empty means an automatic name such as
+  "2 Ultramarine + 1 Burnt Sienna"), hex · r · θ · family, a one-line summary, and "Why?" for
+  the details: hue shift from the main paint, how much saturation cancels and why, where
+  lightness comes from, and the supply-paint percentages for nested mixes. Then "Add to
+  palette (+N sources)" and "Locate on wheel".
+- **Adding to the palette.** One undoable command adds the mix and any missing sources.
+  Missing sources are followed into a nested mix only when that mix is itself missing, so a
+  paint you removed on purpose isn't put back. A recipe already in the palette (same model,
+  same proportions, so 4:2 counts as 2:1) reads "In palette".
+- **Mixes live in `CustomPalette`.** It holds the members plus `mixes` (the definitions).
+  Definitions that nothing needs are dropped automatically, which keeps undo exact. Cycles
+  are rejected.
+- **Nested mixes.** A nested mix enters its parent as its own resolved colour, worked out with
+  its own stored model.
+- **Mixing-pane state.** The pane is `MixingState` (wells, name, model) and is not undoable.
+  If an undo removes a mix that is in a well, the well is emptied.
+- **Wheel.** Palette mixes are rounded squares. The live mix is a diamond with dashed lines to
+  its ingredients, thicker for more parts. "Locate" plays a shrinking-ring pulse. Mixes can be
+  clicked, right-clicked (adds "Load recipe into the mixing pane") and dragged.
+- **Drag and drop.**
+  - Wheel → mixing pane or palette list.
+  - Palette row → mixing pane.
+  - Palette row → palette list (reorder, Sort: added only).
+- **Mix rows in the palette list (added after M4).** A mix row grows with its recipe: one
+  line per ingredient, with a small swatch and its parts. The subline adds the strength when
+  the mix is diluted. A mix whose name was made automatically from its recipe is titled
+  "Custom mix", because the name would only repeat the lines below. A typed name is shown
+  as is.
+- **Editing saved mixes (added after M4).** The mixing pane can be linked to a saved mix:
+  loading a recipe (right-click → Edit in the mixing pane, a double-click on a mix row, or
+  Mix → Edit selected mix) or saving the live mix starts editing it. The result column then
+  shows "Editing <name> · changed / no changes" and two buttons:
+  - **Update "<name>"** writes the name, parts, strength and model into that mix as one
+    undoable step. Mixes built on it change with it. It's disabled if the new recipe would
+    use the mix itself.
+  - **Save as new mix** keeps the original and adds the pane as another mix. The pane then
+    edits the new one. A name that's taken gets " (2)" added.
+  Pressing **Enter** in the name field renames the edited mix straight away, as its own undo
+  step. Other pending changes (parts, strength, model) wait for Update. A blank name goes
+  back to the automatic one.
+  Right-click → **Rename…** renames a mix directly. An automatic name stays automatic when
+  its recipe changes. If undo removes the edited mix, the pane stops editing but keeps its
+  wells.
+- **Double-click on the wheel (added after M4).** Double-clicking a paint or saved mix on the
+  wheel adds one part of it to the mixing pane. The first click has already selected it.
+  Ctrl-Shift-click still works, and the tooltip and menu hint now mention the double-click.
+- **Board reshaped (added after M4).** No thumb hole. The board is a rounded slab with
+  modest corners. The wells are rounded rectangles (about 1.45 : 1) in one straight row. The
+  mixing zone spans the board's full inner width and has rounded-rectangle ends, not a
+  stadium. The 0% and 100% points sit just far enough in that the puddle never crosses the
+  edge.
+- **Palette list right-click (added after M4).** Right-clicking a palette row opens the same
+  colour menu as the wheel (`ui.common.ColorMenu`): add to mix, remove from palette, load a
+  mix's recipe, show only that family, copy hex or name. The shortcut hints show only on the
+  wheel.
+- **Mix menu.** Add selected to mix (⇧⌘M), Load selected mix into the mixing pane, Add live
+  mix to palette, Clear mixing pane.
+- **Palette file.** Mixes are embedded (`id`, `name`, `model`, `recipe`). On load, a mix that
+  uses a missing paint, or a mix built on one, is dropped and reported. Colours are always
+  recomputed, never stored.
+- **Tests.** `MixingModelTest`, `MixPaletteTest`, `MixingTest`, `DilutionTest`, `MixEditingTest`; 76 tests in total.
+- **Not yet automated.** Drag and drop (like the modal dialogs) isn't covered by the automated
+  checks. Try it by hand once.
 
 ## M5 — Target and optimal-mix search
 
@@ -247,6 +328,10 @@ coverage figure follows palette edits, and Optimise palette suggests paints.
 | 2026-12-10 | Mixes live only in the custom palette. The live mix is mixing-zone state. Sessions hold no mixes. |
 | 2026-12-10 | Java 17 (first set to 21, then rolled back). Use language features up to 17 only: records, sealed types, `instanceof` patterns; no pattern-matching `switch` or record patterns. |
 | 2026-12-10 | Wheel-vector model: a mix's lightness L is the parts-weighted average of its ingredients' L. |
+| 2026-12-10 | Mixing pane drawn as a porcelain palette: one row of rectangular wells, a full-width mixing zone, no thumb hole; wells for the colours; the mixing zone shows the mix thinned with water, from all water to straight from the tube. |
+| 2026-12-10 | The mixing pane edits a saved mix after loading or saving it: Update writes changes in place (one undo step), Save as new keeps the original. Two mixes may never share a recipe, so Save as new needs a changed recipe, not just a new name. |
+| 2026-12-10 | Dilution is part of a mix (strength, 5–100%), modelled with Beer–Lambert over white paper. Saved mixes store it (`"strength"`, written only when below 1). Same recipe at another strength is a different mix. |
+| 2026-12-10 | "Add to palette" follows missing sources into nested mixes only when the nested mix is itself missing. |
 | 2026-12-10 | Layout: the Inspector sits under the colour space (column 1, a wide strip about 150 px tall). The custom palette takes all of column 3. The app opens maximized. |
 
 ## Open questions

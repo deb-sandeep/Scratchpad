@@ -26,6 +26,12 @@ public final class UiKeys {
     public static final String WHEEL_LABEL_TEXT      = "Wheel.labelText" ;
     public static final String MIX_WARN_BACKGROUND   = "Mix.warnBackground" ;
     public static final String MIX_WARN_FOREGROUND   = "Mix.warnForeground" ;
+    public static final String MIX_BOARD             = "Mix.board" ;
+    public static final String MIX_BOARD_EDGE        = "Mix.boardEdge" ;
+    public static final String MIX_WELL              = "Mix.well" ;
+    public static final String MIX_WELL_SHADE        = "Mix.wellShade" ;
+    public static final String MIX_LIVE              = "Mix.liveMix" ;
+    public static final String MIX_SCALE_TEXT        = "Mix.scaleText" ;
     public static final String TARGET_COLOR          = "Target.color" ;
 
     private UiKeys() {}
