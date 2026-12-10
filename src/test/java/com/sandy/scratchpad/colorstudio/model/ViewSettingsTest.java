@@ -35,8 +35,8 @@ public class ViewSettingsTest {
         assertTrue( v.showGamut() ) ;
 
         // Another fill with the gamut showing keeps the outline
-        ViewSettings other = ViewSettings.DEFAULT.withFillMode( FillMode.SUPPLY_PAINTS ) ;
+        ViewSettings other = ViewSettings.DEFAULT.withFillMode( FillMode.LIGHTNESS_SLICE ) ;
         assertTrue( other.showGamut() ) ;
-        assertEquals( FillMode.SUPPLY_PAINTS, other.fillMode() ) ;
+        assertEquals( FillMode.LIGHTNESS_SLICE, other.fillMode() ) ;
     }
 }

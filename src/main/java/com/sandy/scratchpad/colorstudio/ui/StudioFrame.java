@@ -4,6 +4,7 @@ import com.sandy.scratchpad.colorstudio.model.StudioModel ;
 import com.sandy.scratchpad.colorstudio.model.event.ModelEvent ;
 import com.sandy.scratchpad.colorstudio.ui.image.ImagePanel ;
 import com.sandy.scratchpad.colorstudio.ui.inspector.InspectorPanel ;
+import com.sandy.scratchpad.colorstudio.ui.mixing.MixSearchRunner ;
 import com.sandy.scratchpad.colorstudio.ui.mixing.MixingPanel ;
 import com.sandy.scratchpad.colorstudio.ui.palette.PaletteListPanel ;
 import com.sandy.scratchpad.colorstudio.ui.theme.ThemeManager ;
@@ -63,10 +64,11 @@ public class StudioFrame extends JFrame implements StudioActions.Host {
         super( APP_NAME ) ;
 
         paletteDoc = new PaletteDocument( model, this ) ;
-        StudioActions actions = new StudioActions( model, themes, this ) ;
+        MixSearchRunner search  = new MixSearchRunner( model ) ;
+        StudioActions   actions = new StudioActions( model, themes, this, search ) ;
 
         col1Split  = vertical( new ColourSpacePanel( model, actions ), new InspectorPanel( model, actions ), 1.0 ) ;   // inspector keeps its height
-        col2Split  = vertical( new ImagePanel(), new MixingPanel( model ), 0.55 ) ;
+        col2Split  = vertical( new ImagePanel(), new MixingPanel( model, search ), 0.55 ) ;
         innerSplit = horizontal( col2Split, new PaletteListPanel( model ), 1.0 ) ;   // column 3 keeps its width on resize
         outerSplit = horizontal( col1Split, innerSplit, 0.5 ) ;
 

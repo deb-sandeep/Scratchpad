@@ -229,6 +229,6 @@ class ResultBlock extends JPanel {
     }
 
     private static String html( String text ) {
-        return "<html><div style='width:" + ( WIDTH - 70 ) + "px'>" + text + "</div></html>" ;
+        return "<html><div style='width:" + ( WIDTH - 90 ) + "px'>" + text + "</div></html>" ;
     }
 }

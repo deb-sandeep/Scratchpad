@@ -36,19 +36,43 @@ public class WheelFillTest {
         assertEquals( expected.getBlue(),  got & 0xFF,           2 ) ;
     }
 
-    /** Between distant saturated paints the supply fill is less saturated than the ideal wheel. */
+    /** On each paint's own spot the true-colour field is that paint's true colour, so its swatch disappears. */
     @Test
-    public void supplyFillIsMuddierInGaps() throws Exception {
+    public void trueColourFieldMatchesEachPaintOnItsSpot() throws Exception {
         List<PaletteColor> supply = PaletteConfigReader.loadDefault() ;
-        BufferedImage ideal  = WheelFill.render( geo, SIZE, SIZE, WheelFill.Mode.HUE_ANCHORS,   supply, () -> false ) ;
-        BufferedImage actual = WheelFill.render( geo, SIZE, SIZE, WheelFill.Mode.SUPPLY_PAINTS, supply, () -> false ) ;
-        double idealC = 0, actualC = 0 ;
-        for( int a = -180; a < 180; a += 5 ) {
-            Point2D.Double p = geo.toPixel( a, 0.9 ) ;
-            idealC  += chroma( ideal.getRGB(  (int)p.x, (int)p.y ) ) ;
-            actualC += chroma( actual.getRGB( (int)p.x, (int)p.y ) ) ;
+        List<WheelFill.Stop> stops = new java.util.ArrayList<>() ;
+        for( PaletteColor p : supply ) stops.add( WheelFill.Stop.of( p ) ) ;
+        BufferedImage img = WheelFill.render( geo, SIZE, SIZE, WheelFill.Mode.TRUE_COLOUR, stops, () -> false ) ;
+
+        double worst = 0 ;
+        String worstName = "" ;
+        for( PaletteColor p : supply ) {
+            Point2D.Double px = geo.toPixel( p.toWheelPoint() ) ;
+            int got = img.getRGB( (int) px.x, (int) px.y ) ;
+            RgbColor field = new RgbColor( ( got >> 16 ) & 0xFF, ( got >> 8 ) & 0xFF, got & 0xFF ) ;
+            RgbColor paint = WheelColorModel.paletteAppearance( p.getR(), p.getTheta(), p.getLightness() ) ;
+            double dE = 100 * com.sandy.scratchpad.colorstudio.core.mixing.OkLab.deltaE( field, paint ) ;
+            if( dE > worst ) { worst = dE ; worstName = p.getName() ; }
         }
-        assertTrue( "supply rim should be duller overall", actualC < idealC ) ;
+        // Within a pixel of the spot, so a little off where paints crowd together
+        assertTrue( "worst ΔE " + worst + " at " + worstName, worst < 6 ) ;
+    }
+
+    @Test
+    public void trueColourLightnessFollowsTheNearestColours() {
+        List<WheelFill.Stop> stops = List.of( new WheelFill.Stop( 0.8, 0, 0.3 ), new WheelFill.Stop( 0.8, 180, 0.9 ) ) ;
+        BufferedImage img = WheelFill.render( geo, SIZE, SIZE, WheelFill.Mode.TRUE_COLOUR, stops, () -> false ) ;
+        double nearDark  = lightness( img, geo.toPixel( 0, 0.7 ) ) ;
+        double nearLight = lightness( img, geo.toPixel( 180, 0.7 ) ) ;
+        assertTrue( nearDark + " < " + nearLight, nearDark < 0.4 && nearLight > 0.8 ) ;
+
+        BufferedImage none = WheelFill.render( geo, SIZE, SIZE, WheelFill.Mode.TRUE_COLOUR, List.of(), () -> false ) ;
+        assertEquals( 0, none.getRGB( SIZE / 2, SIZE / 2 ) ) ;   // nothing to build from: transparent
+    }
+
+    private static double lightness( BufferedImage img, Point2D.Double p ) {
+        int argb = img.getRGB( (int) p.x, (int) p.y ) ;
+        return WheelColorModel.rgbToOklch( new RgbColor( ( argb >> 16 ) & 0xFF, ( argb >> 8 ) & 0xFF, argb & 0xFF ) )[0] ;
     }
 
     @Test

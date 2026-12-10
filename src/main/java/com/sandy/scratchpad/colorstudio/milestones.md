@@ -22,7 +22,7 @@ when a milestone starts or finishes.
 | M2  | Colour space panel and inspector       | Done        |
 | M3  | Custom palette and gamut               | Done        |
 | M4  | Mixing pane                            | Done        |
-| M5  | Target and optimal-mix search          | Not started |
+| M5  | Target and optimal-mix search          | Done        |
 | M6  | Sessions                               | Not started |
 | M7  | Image I: load, view, sample            | Not started |
 | M8  | Image II: operations pipeline          | Not started |
@@ -145,10 +145,50 @@ Notes:
   - The gestures go by the mouse button, not `isPopupTrigger()`, because on macOS
     Ctrl-click is also the right-click signal. On a Mac trackpad, two-finger click opens the
     menu.
-- **Gamut fill (added after M3).** A new wheel-fill mode that paints the hue-anchor colours
-  only inside the achievable gamut. It is the default. Showing the gamut selects it,
+- **Gamut fill (added after M3).** A new wheel-fill mode that fills only the inside of the
+  achievable gamut (first with hue-anchor colours, now true colour; see below). It is the default. Showing the gamut selects it,
   choosing it shows the gamut, and hiding the gamut turns it off. Another fill mode can
   still be chosen while the gamut outline is showing.
+- **Lightness slice replaces "From supply paints" (changed after M5).** The fill shows every
+  hue and saturation at one lightness, a page through the colour solid, so the colour under
+  the pointer is exactly what Option-Shift-click picks as the target. An L slider next to the
+  fill choice sets that lightness, and it is the same value as the target's L slider in the
+  mixing strip: moving either moves both, and picking a target moves the slice to its L (a
+  target lighter or darker than the slider's 0.05–0.98 range keeps its own L). Over the slice,
+  paints fade with their distance in lightness from it (solid at the slice's L, faintest 0.3
+  away), so the ones that belong at that value stand out. Fill strength now defaults to 100%.
+  Water stays part of the optimal-mix search by default ("Allow water"), and the Other recipes
+  list now says "+ water, 85% strength" or "no water" for each result.
+- **The search runs by itself; the target can be dragged (changed after M5).** Every new
+  target starts a search 350 ms after it stops changing, so dragging the target's L slider
+  runs one search, not one per step. Changing Up to / Prefer palette / Allow water searches
+  again for the same target. Find optimal mix stays, to search again by hand. A plain press
+  on the target ring grabs it: the ring follows the pointer (filled with the colour it would
+  pick, kept inside the wheel), and letting go makes that point the target at the target's
+  lightness, which starts the search. A click on the ring without moving selects what is
+  underneath, as before. The pointer turns into a move cursor over the ring.
+- **Family pills are multi-select (changed after M5).** Any number of family pills can be on
+  at once, and a paint passes if it is in any of them (OR). The other filters (name, r, θ)
+  still narrow the result (AND). "All" clears the selection, and turning every family on, or
+  the last one off, also means all. Right-click → "Show only <family> paints" still picks
+  just that one family.
+- **True-colour fills (changed after M5).** "From supply paints" and "Gamut fill" are now
+  true colour. Each pixel is coloured the way a paint at that (r, θ) would be, with r taken
+  as a share of the strongest colour possible at that lightness and hue. The lightness is
+  blended linearly over a triangulation of the colours (Delaunay, in wheel coordinates);
+  beyond the outermost colours it carries on from the nearest outer edge:
+  - **From supply paints** blends from the supply paints.
+  - **Gamut fill** blends from the palette's colours (paints and mixes), inside the gamut.
+
+  On each colour's spot the field is that colour. Over these fills the paint dots are drawn
+  in true colour, so at 100% strength they melt into the field, leaving only their outlines.
+  An earlier version used inverse-distance weighting, which left light and dark halos
+  around paints whose lightness differs from their neighbours'. The triangulation removes
+  them: lightness changes evenly between neighbouring colours and never goes outside
+  their range. Faint seams can show along triangle edges.
+  Hue anchors is unchanged: the ideal wheel at one lightness (L 0.75). The old supply fill,
+  which blended saturated paints around the rim at L 0.75, is gone.
+
 - **Not yet automated.** The file dialogs and the Save / Discard / Cancel prompt are modal,
   so the automated checks call the model and `PaletteFile` directly. Try them by hand once.
 
@@ -252,14 +292,60 @@ Notes:
 
 ## M5 — Target and optimal-mix search
 
-- [ ] `model.Target` (r, θ, L, hex, source: wheel | image)
-- [ ] Pick-target mode: crosshair cursor, dashed magenta ring, one click, then the mode switches off
-- [ ] Target layer on the wheel; `TargetStrip` with mix error Δ (OKLab ΔE), Max paints, Prefer palette paints, Find optimal mix, × to clear
-- [ ] `core.mixing.OptimalMixSearch`: singles, pairs with parts 1–8, triples with parts 1–5, ratios reduced; costs for extra paints (λₙ) and non-palette paints (λₚ); checks a cancel flag
-- [ ] Runs on a background thread; the result replaces the ingredients as one undoable command
+- [x] `model.Target` (rgb, r/θ/L placement, source: wheel | hex | colour | image, label)
+- [x] Option-Shift-click on the wheel sets the target (replaced the planned pick-target mode)
+- [x] Target layer on the wheel; `TargetStrip` with mix error Δ (OKLab ΔE), Max paints, Prefer palette paints, Find optimal mix, × to clear
+- [x] `core.mixing.OptimalMixSearch`: singles, pairs with parts 1–8, triples with parts 1–5, ratios reduced; costs for extra paints (λₙ) and non-palette paints (λₚ); checks a cancel flag
+- [x] Runs on a background thread; the result fills the mixing pane (see the decision on undo below)
 
 **Done when:** Pick target, then one click, shows the target and fills the
 mixing pane with the search result.
+
+**Notes**
+- **Ways to set a target.** There are four:
+  - **Option-Shift-click on the wheel.** On a paint or mix, the target becomes that colour. On
+    empty space, it becomes that point (r, θ) at the current target's lightness. There's no
+    separate pick mode, button or menu item.
+  - **Hex:** type it in the strip and press Enter.
+  - **Set as target:** on the right-click menu of any paint or mix.
+  - **The image:** from M7.
+- **Lightness of a wheel pick.** A point on the wheel has no lightness of its own. A pick takes
+  the current target's L, or 0.65 for the first one. The strip's L slider changes L and keeps
+  r and θ.
+- **Target strip** (top of the mixing pane):
+  - The target swatch with a magenta ring, where it came from, and its hex, r, θ, L and family.
+  - The L slider.
+  - "Live mix ΔE n · very close / close / far off".
+  - The hex field and ×.
+  - A second row: Up to 1–3 colours, Prefer palette colours, Allow water, and Find optimal
+    mix. While a search runs, Find becomes a progress bar and Cancel.
+  - After a search: **Other recipes ▾** (the next 5, with ΔE) and **↶ Mix before search**.
+- **On the wheel:** a dashed magenta ring with four ticks around the target's colour, with no
+  text label. A dotted magenta line joins it to the live mix, labelled with ΔE. The legend has
+  a Target entry. The live mix diamond has no "Live mix" label either; the legend explains
+  both.
+- **A new case clears the target.** These count as starting over:
+  - adding a colour to the mix (double-click, Ctrl-Shift-click, a menu, or a drop);
+  - clearing the pane;
+  - loading a saved mix into the pane.
+
+  Each clears the target, the search results and "Mix before search". Tuning the mix
+  (parts, strength, name, model), filling it from a search, and going back to the mix before
+  the search all keep the target.
+- **Search.**
+  - **Pool:** every supply paint plus every mix in the palette.
+  - **Model:** the pane's current model.
+  - **Water:** each recipe is tried at its best strength, found by a coarse scan and then a
+    golden-section search, and only for candidates that could still make the list.
+  - **Cost:** ΔE×100 + 0.6 per extra colour + 1.5 per colour not in the palette (when
+    "Prefer palette" is on).
+  - **Results:** reported through the real model and 8-bit colour, so the ΔE in the strip
+    matches the search's promise exactly.
+  - **Speed:** about 2–3 s with 3 colours on all cores. With 2 colours it's near-instant.
+  - **Cancelling:** changing the target cancels a running search.
+- **Tests.** `LightnessFieldTest` (added with the true-colour fills), `OptimalMixSearchTest` (exact recipes found, water for pale targets, distinct
+  alternatives, max colours, lowest terms, palette preference, cancel) and `TargetSearchTest`;
+  99 tests in total.
 
 ## M6 — Sessions
 
@@ -330,6 +416,13 @@ coverage figure follows palette edits, and Optimise palette suggests paints.
 | 2026-12-10 | Wheel-vector model: a mix's lightness L is the parts-weighted average of its ingredients' L. |
 | 2026-12-10 | Mixing pane drawn as a porcelain palette: one row of rectangular wells, a full-width mixing zone, no thumb hole; wells for the colours; the mixing zone shows the mix thinned with water, from all water to straight from the tube. |
 | 2026-12-10 | The mixing pane edits a saved mix after loading or saving it: Update writes changes in place (one undo step), Save as new keeps the original. Two mixes may never share a recipe, so Save as new needs a changed recipe, not just a new name. |
+| 2026-12-10 | Supply-paint and gamut fills are true colour: wheel position plus lightness interpolated over a Delaunay triangulation of the colours they are built from. Dots over them are true colour too. The 2D wheel can't show every lightness, so between colours the field is an estimate. |
+| 2026-12-10 | Optimal-mix search treats water as part of the recipe: each candidate is tried at its best strength (5–100%). |
+| 2026-12-10 | A search result fills the mixing pane without an undo step, since the pane isn't undoable. Instead, "↶ Mix before search" brings back what the pane held before the first result, even after trying alternatives. |
+| 2026-12-10 | ΔE is OKLab Euclidean distance, shown ×100 (about 2 is just noticeable). Search costs are in the same units: λₙ = 0.6 per extra colour, λₚ = 1.5 per colour not in the palette. |
+| 2026-12-10 | No pick-target mode: Option-Shift-click on the wheel sets the target directly. The target and live mix carry no text labels on the wheel. |
+| 2026-12-10 | Adding a colour to the mix, clearing the pane or loading a saved mix starts a new case and clears the target. Tuning parts, strength, name or model keeps it. |
+| 2026-12-10 | A wheel-picked target takes its lightness from the previous target (0.65 at first) and has an L slider. |
 | 2026-12-10 | Dilution is part of a mix (strength, 5–100%), modelled with Beer–Lambert over white paper. Saved mixes store it (`"strength"`, written only when below 1). Same recipe at another strength is a different mix. |
 | 2026-12-10 | "Add to palette" follows missing sources into nested mixes only when the nested mix is itself missing. |
 | 2026-12-10 | Layout: the Inspector sits under the colour space (column 1, a wide strip about 150 px tall). The custom palette takes all of column 3. The app opens maximized. |

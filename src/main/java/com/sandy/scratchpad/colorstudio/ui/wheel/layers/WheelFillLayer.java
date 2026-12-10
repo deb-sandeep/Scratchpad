@@ -1,17 +1,27 @@
 package com.sandy.scratchpad.colorstudio.ui.wheel.layers;
 
+import com.sandy.scratchpad.colorstudio.colorwheel.WheelFill ;
 import com.sandy.scratchpad.colorstudio.colorwheel.WheelGeometry ;
 import com.sandy.scratchpad.colorstudio.colorwheel.layers.Layer ;
+import com.sandy.scratchpad.colorstudio.core.palette.ColorRef ;
 import com.sandy.scratchpad.colorstudio.model.StudioModel ;
 import com.sandy.scratchpad.colorstudio.model.ViewSettings ;
 import com.sandy.scratchpad.colorstudio.ui.wheel.WheelFillCache ;
 
 import java.awt.AlphaComposite ;
 import java.awt.Graphics2D ;
+import java.util.ArrayList ;
+import java.util.List ;
 
 /**
- * The continuous colour field, at the chosen strength. "Gamut fill" draws
- * the hue anchors only inside the palette's achievable gamut. The image comes
+ * The continuous colour field, at the chosen strength.
+ * <ul>
+ *   <li>Hue anchors: the ideal wheel at one lightness.</li>
+ *   <li>Lightness slice: every colour at the slice's lightness, which is
+ *       the target's; what a click there picks.</li>
+ *   <li>Gamut fill: true colour from the palette's colours (paints and
+ *       mixes), only inside the achievable gamut.</li>
+ * </ul> The image comes
  * from {@link WheelFillCache}, which renders it in the background; until a
  * fresh one is ready the previous image is stretched to fit.
  */
@@ -30,20 +40,31 @@ public class WheelFillLayer implements Layer {
         return "Fill" ;
     }
 
+    /** The gamut fill is built from the palette's colours. */
+    private List<WheelFill.Stop> stops() {
+        List<WheelFill.Stop> stops = new ArrayList<>() ;
+        for( ColorRef ref : model.getPalette().members() ) {
+            model.resolve( ref ).ifPresent( c -> stops.add( new WheelFill.Stop( c.r(), c.theta(), c.lightness() ) ) ) ;
+        }
+        return stops ;
+    }
+
     @Override
     public void render( Graphics2D g, WheelGeometry geo ) {
         ViewSettings view = model.getView() ;
         if( view.fillMode() == ViewSettings.FillMode.OFF ) return ;
 
-        // Gamut fill is the hue-anchor image clipped to the gamut, so it shares that image
+        // Gamut fill: the palette's own colours, only inside the gamut
         boolean gamutOnly = view.fillMode() == ViewSettings.FillMode.GAMUT ;
         if( gamutOnly ) {
             if( model.getGamut().cornerCount() < 3 ) return ;   // no area to fill
             g.clip( GamutLayer.path( model.getGamut(), geo ) ) ;
         }
-        ViewSettings.FillMode imageMode = gamutOnly ? ViewSettings.FillMode.HUE_ANCHORS : view.fillMode() ;
-
-        WheelFillCache.Rendered fill = cache.get( geo, imageMode, model.getSupply() ) ;
+        WheelFillCache.Rendered fill = switch( view.fillMode() ) {
+            case HUE_ANCHORS     -> cache.get( geo, WheelFill.Mode.HUE_ANCHORS, List.of() ) ;
+            case LIGHTNESS_SLICE -> cache.get( geo, WheelFill.Mode.SLICE, List.of(), view.sliceLightness() ) ;
+            default              -> cache.get( geo, WheelFill.Mode.TRUE_COLOUR, stops() ) ;
+        } ;
         if( fill == null ) return ;
 
         // Map the image's wheel onto the current wheel (identity once the cache is fresh)

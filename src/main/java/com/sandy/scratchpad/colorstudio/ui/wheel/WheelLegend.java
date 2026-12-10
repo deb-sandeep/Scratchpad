@@ -33,6 +33,7 @@ public class WheelLegend extends JPanel {
         add( entry( "Custom mix",         new Shape( false ) ) ) ;
         add( entry( "Live mix",           new Shape( true ) ) ) ;
         add( entry( "Achievable gamut",   new GamutMark() ) ) ;
+        add( entry( "Target",             new TargetMark() ) ) ;
     }
 
     private static JLabel entry( String text, Icon icon ) {
@@ -43,6 +44,22 @@ public class WheelLegend extends JPanel {
     }
 
     /** A short dotted line in the gamut colour. */
+    /** The target's dashed magenta ring. */
+    private static class TargetMark implements Icon {
+        @Override
+        public void paintIcon( Component c, Graphics g0, int x, int y ) {
+            Graphics2D g = (Graphics2D) g0.create() ;
+            g.setRenderingHint( RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON ) ;
+            g.setColor( UiKeys.color( UiKeys.TARGET_COLOR ) ) ;
+            g.setStroke( new BasicStroke( 1.6f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_ROUND, 10f, new float[]{ 3f, 2.5f }, 0f ) ) ;
+            g.drawOval( x + 3, y + 1, 13, 13 ) ;
+            g.dispose() ;
+        }
+
+        @Override public int getIconWidth()  { return 20 ; }
+        @Override public int getIconHeight() { return 16 ; }
+    }
+
     private static class GamutMark implements Icon {
         @Override
         public void paintIcon( Component c, Graphics g0, int x, int y ) {

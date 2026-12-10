@@ -81,7 +81,6 @@ public class LiveMixLayer implements Layer {
         g.setColor( ink ) ;
         g.draw( diamond ) ;
 
-        MixesLayer.label( g, "Live mix", m, s + 4, false ) ;   // above, so a selected mix's name (below) never collides
     }
 
     /** Wheel position of the live mix, or null. */

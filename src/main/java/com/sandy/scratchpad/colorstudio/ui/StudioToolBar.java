@@ -30,6 +30,8 @@ public class StudioToolBar extends JToolBar {
         addSeparator() ;
         add( fixedText( actions.get( Id.UNDO ), "Undo" ) ) ;
         add( fixedText( actions.get( Id.REDO ), "Redo" ) ) ;
+        addSeparator() ;
+        add( fixedText( actions.get( Id.FIND_MIX ), "Find mix" ) ) ;
 
         add( Box.createHorizontalGlue() ) ;
 

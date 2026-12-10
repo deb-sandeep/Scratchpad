@@ -1,11 +1,13 @@
 package com.sandy.scratchpad.colorstudio.ui.wheel.layers;
 
+import com.sandy.scratchpad.colorstudio.colorwheel.WheelColorModel ;
 import com.sandy.scratchpad.colorstudio.colorwheel.WheelGeometry ;
 import com.sandy.scratchpad.colorstudio.colorwheel.layers.L1_ColorSwatchesLayer ;
 import com.sandy.scratchpad.colorstudio.colorwheel.layers.LabelPlacer ;
 import com.sandy.scratchpad.colorstudio.colorwheel.layers.Layer ;
 import com.sandy.scratchpad.colorstudio.colorwheel.palette.PaletteColor ;
 import com.sandy.scratchpad.colorstudio.model.StudioModel ;
+import com.sandy.scratchpad.colorstudio.model.ViewSettings ;
 import com.sandy.scratchpad.colorstudio.ui.theme.UiKeys ;
 
 import javax.swing.UIManager ;
@@ -30,14 +32,25 @@ import java.util.List ;
  *
  * Paints that fail the filter are drawn faint (dimmed, not hidden) and
  * underneath the rest. The selected paint gets a two-tone ring and its name;
- * with "Labels" on, every matching paint is named. Swatches use the same
- * display colour as the exported wheel ({@link L1_ColorSwatchesLayer#displayColor}),
- * which lifts dark, low-saturation paints so they stay distinguishable.
+ * with "Labels" on, every matching paint is named.
+ *
+ * Over the lightness slice and the gamut fill, swatches are the paints'
+ * true colours. Over the slice, paints far from its lightness fade, so the
+ * ones that belong at that value stand out. Otherwise they use the exported wheel's
+ * display colour ({@link L1_ColorSwatchesLayer#displayColor}), which lifts
+ * dark, low-saturation paints so they stay distinguishable.
  */
 public class PaintsLayer implements Layer {
 
     /** Opacity of paints that fail the filter. */
     public static final float DIMMED_ALPHA = 0.15f ;
+
+    private boolean trueColour ;   // set per render from the fill mode
+    private double  sliceL ;       // the slice's lightness, or NaN when not showing a slice
+
+    /** A paint this far in lightness from the slice, or further, is drawn faintest. */
+    private static final double SLICE_FADE_L = 0.3 ;
+    private static final float  SLICE_MIN_ALPHA = 0.18f ;
 
     private static final double SWATCH_RADIUS_FRAC = 0.026 ;   // of wheel radius
     private static final double MIN_RADIUS_PX = 6 ;
@@ -63,6 +76,9 @@ public class PaintsLayer implements Layer {
     @Override
     public void render( Graphics2D g, WheelGeometry geo ) {
         double r = swatchRadius( geo ) ;
+        ViewSettings.FillMode fill = model.getView().fillMode() ;
+        trueColour = fill == ViewSettings.FillMode.LIGHTNESS_SLICE || fill == ViewSettings.FillMode.GAMUT ;
+        sliceL     = fill == ViewSettings.FillMode.LIGHTNESS_SLICE ? model.getView().sliceLightness() : Double.NaN ;
         List<PaletteColor> all      = model.getSupply().getAll() ;
         String             selected = model.getSelection() ;
 
@@ -113,9 +129,22 @@ public class PaintsLayer implements Layer {
 
     // ---------------- Painting ----------------
 
-    private static void paintSwatch( Graphics2D g, Point2D.Double p, double r, PaletteColor c ) {
+    private void paintSwatch( Graphics2D g, Point2D.Double p, double r, PaletteColor c ) {
+        Composite before = g.getComposite() ;
+        if( !Double.isNaN( sliceL ) ) {
+            // Paints near the slice's lightness stay solid; the rest fade with distance
+            float base = before instanceof AlphaComposite ac ? ac.getAlpha() : 1f ;
+            float fade = (float) Math.max( SLICE_MIN_ALPHA, 1 - Math.abs( c.getLightness() - sliceL ) / SLICE_FADE_L ) ;
+            g.setComposite( AlphaComposite.getInstance( AlphaComposite.SRC_OVER, base * fade ) ) ;
+        }
+        paintDisc( g, p, r, c ) ;
+        g.setComposite( before ) ;
+    }
+
+    private void paintDisc( Graphics2D g, Point2D.Double p, double r, PaletteColor c ) {
         Ellipse2D circle = new Ellipse2D.Double( p.x - r, p.y - r, 2 * r, 2 * r ) ;
-        g.setColor( L1_ColorSwatchesLayer.displayColor( c ) ) ;
+        g.setColor( trueColour ? WheelColorModel.paletteAppearance( c.getR(), c.getTheta(), c.getLightness() ).toAwtColor()
+                               : L1_ColorSwatchesLayer.displayColor( c ) ) ;
         g.fill( circle ) ;
         g.setColor( withAlpha( UiKeys.color( UiKeys.WHEEL_EDGE ), 110 ) ) ;
         g.setStroke( new BasicStroke( 1f ) ) ;

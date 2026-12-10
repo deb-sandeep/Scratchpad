@@ -4,6 +4,7 @@ import com.sandy.scratchpad.colorstudio.colorwheel.HueFamily ;
 import com.sandy.scratchpad.colorstudio.core.palette.ColorRef ;
 import com.sandy.scratchpad.colorstudio.model.ColorInfo ;
 import com.sandy.scratchpad.colorstudio.model.StudioModel ;
+import com.sandy.scratchpad.colorstudio.model.Target ;
 
 import javax.swing.JComponent ;
 import javax.swing.JMenuItem ;
@@ -67,6 +68,7 @@ public class ColorMenu {
             menu.add( item( "Edit in the mixing pane", () -> model.loadMixIntoPane( id ) ) ) ;
             menu.add( item( "Rename…", () -> rename( info, invoker ) ) ) ;
         }
+        menu.add( item( "Set as target", () -> model.setTarget( Target.ofColour( info.name(), info.color() ) ) ) ) ;
         menu.addSeparator() ;
 
         menu.add( item( "Show only " + family.getDisplayName() + " paints",

@@ -56,6 +56,9 @@ public class StudioMenuBar extends JMenuBar {
         mix.add( actions.get( Id.UPDATE_MIX ) ) ;
         mix.add( actions.get( Id.ADD_MIX_TO_PALETTE ) ) ;
         mix.add( actions.get( Id.CLEAR_MIX ) ) ;
+        mix.addSeparator() ;
+        mix.add( actions.get( Id.FIND_MIX ) ) ;
+        mix.add( actions.get( Id.CLEAR_TARGET ) ) ;
         add( mix ) ;
         add( placeholderMenu( "Image",   "M7" ) ) ;
         add( placeholderMenu( "Window",  "M10" ) ) ;

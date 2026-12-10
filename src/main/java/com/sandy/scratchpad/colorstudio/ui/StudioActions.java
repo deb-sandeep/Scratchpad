@@ -2,6 +2,7 @@ package com.sandy.scratchpad.colorstudio.ui;
 
 import com.sandy.scratchpad.colorstudio.core.palette.ColorRef ;
 import com.sandy.scratchpad.colorstudio.model.StudioModel ;
+import com.sandy.scratchpad.colorstudio.ui.mixing.MixSearchRunner ;
 import com.sandy.scratchpad.colorstudio.model.event.ModelEvent ;
 import com.sandy.scratchpad.colorstudio.ui.theme.ThemeManager ;
 import com.sandy.scratchpad.colorstudio.ui.theme.ThemeManager.Theme ;
@@ -31,6 +32,7 @@ public final class StudioActions {
         OPEN_SESSION, SAVE_SESSION,
         ADD_TO_PALETTE, REMOVE_FROM_PALETTE,
         ADD_TO_MIX, ADD_MIX_TO_PALETTE, UPDATE_MIX, LOAD_MIX, CLEAR_MIX,
+        FIND_MIX, CLEAR_TARGET,
         UNDO, REDO,
         THEME_LIGHT, THEME_DARK,
         EXIT, ABOUT
@@ -51,7 +53,7 @@ public final class StudioActions {
 
     private final Map<Id, Action> actions = new EnumMap<>( Id.class ) ;
 
-    public StudioActions( StudioModel model, ThemeManager themes, Host host ) {
+    public StudioActions( StudioModel model, ThemeManager themes, Host host, MixSearchRunner search ) {
 
         define( Id.NEW_PALETTE,     "New palette",       key( KeyEvent.VK_N, MENU ), host::newPalette ) ;
         define( Id.OPEN_PALETTE,    "Open palette…",     key( KeyEvent.VK_O, MENU ), host::openPalette ) ;
@@ -71,7 +73,7 @@ public final class StudioActions {
         Action loadMix = define( Id.LOAD_MIX,           "Edit selected mix in the mixing pane", null,
                                  () -> model.loadMixIntoPane( model.getSelection() ) ) ;
         Action clear   = define( Id.CLEAR_MIX,          "Clear mixing pane",             null,
-                                 () -> model.setMixing( model.getMixing().cleared() ) ) ;
+                                 model::clearMixing ) ;
         Runnable follow = () -> {
             followSelection( add, remove, model ) ;
             String sel = model.getSelection() ;
@@ -90,6 +92,18 @@ public final class StudioActions {
                 follow.run() ;
             }
         } ) ;
+
+        Action find  = define( Id.FIND_MIX,     "Find optimal mix",     key( KeyEvent.VK_F, MENU | SHIFT ), search::start ) ;
+        Action clearT = define( Id.CLEAR_TARGET, "Clear target",        null, () -> model.setTarget( null ) ) ;
+        find.putValue( Action.SHORT_DESCRIPTION, "Fill the mixing pane with the closest recipe to the target" ) ;
+        Runnable followTarget = () -> {
+            boolean has = model.getTarget().isPresent() ;
+            find  .setEnabled( has && !search.isRunning() ) ;
+            clearT.setEnabled( has ) ;
+        } ;
+        followTarget.run() ;
+        model.addListener( e -> { if( e instanceof ModelEvent.TargetChanged ) followTarget.run() ; } ) ;
+        search.addListener( s -> followTarget.run() ) ;
 
         Action undo = define( Id.UNDO, "Undo", key( KeyEvent.VK_Z, MENU ),         () -> model.getCommands().undo() ) ;
         Action redo = define( Id.REDO, "Redo", key( KeyEvent.VK_Z, MENU | SHIFT ), () -> model.getCommands().redo() ) ;

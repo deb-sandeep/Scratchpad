@@ -1,5 +1,7 @@
 package com.sandy.scratchpad.colorstudio.core.mixing;
 
+import com.sandy.scratchpad.colorstudio.colorwheel.RgbColor ;
+
 import java.util.List ;
 
 /**
@@ -23,4 +25,13 @@ public interface MixingModel {
 
     /** @param parts at least one, with positive weights */
     ResolvedColor mix( List<Part> parts ) ;
+
+    /**
+     * Just the colour of the mix, for searches that try many recipes. Same
+     * answer as {@code mix(parts).rgb()}; a model may skip working out the
+     * wheel position.
+     */
+    default RgbColor mixRgb( List<Part> parts ) {
+        return mix( parts ).rgb() ;
+    }
 }

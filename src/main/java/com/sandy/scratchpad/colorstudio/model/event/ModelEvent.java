@@ -1,13 +1,17 @@
 package com.sandy.scratchpad.colorstudio.model.event;
 
 import com.sandy.scratchpad.colorstudio.colorwheel.WheelPoint ;
+import com.sandy.scratchpad.colorstudio.core.mixing.OptimalMixSearch ;
 import com.sandy.scratchpad.colorstudio.core.mixing.ResolvedColor ;
 import com.sandy.scratchpad.colorstudio.core.palette.CustomPalette ;
 import com.sandy.scratchpad.colorstudio.model.MixingState ;
+import com.sandy.scratchpad.colorstudio.model.SearchSettings ;
+import com.sandy.scratchpad.colorstudio.model.Target ;
 import com.sandy.scratchpad.colorstudio.model.ViewSettings ;
 import com.sandy.scratchpad.colorstudio.model.WheelFilter ;
 
 import java.io.File ;
+import java.util.List ;
 
 /**
  * A change to the studio model. Listeners check the concrete type with
@@ -55,6 +59,18 @@ public sealed interface ModelEvent {
      * @param live the live mix's colour, or null with no (resolvable) ingredients
      */
     record MixingChanged( MixingState state, ResolvedColor live ) implements ModelEvent {}
+
+    /** The target changed. @param target the colour being aimed for, or null for none */
+    record TargetChanged( Target target ) implements ModelEvent {}
+
+    /**
+     * The search settings or the last search's results changed.
+     *
+     * @param results    the last search's recipes, best first; empty before a search or after the target changed
+     * @param canRestore true if the mixing pane can go back to what it held before a result filled it
+     */
+    record SearchChanged( SearchSettings settings, List<OptimalMixSearch.Result> results,
+                          boolean canRestore ) implements ModelEvent {}
 
     /** Someone asked to point out a position on the wheel (e.g. "Locate on wheel"). */
     record LocateRequested( WheelPoint point ) implements ModelEvent {}

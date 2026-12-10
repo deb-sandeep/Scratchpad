@@ -1,9 +1,11 @@
 package com.sandy.scratchpad.colorstudio.ui.wheel;
 
 import com.sandy.scratchpad.colorstudio.colorwheel.WheelGeometry ;
+import com.sandy.scratchpad.colorstudio.colorwheel.WheelPoint ;
 import com.sandy.scratchpad.colorstudio.colorwheel.layers.Layer ;
 import com.sandy.scratchpad.colorstudio.colorwheel.palette.PaletteColor ;
 import com.sandy.scratchpad.colorstudio.model.StudioModel ;
+import com.sandy.scratchpad.colorstudio.model.Target ;
 import com.sandy.scratchpad.colorstudio.model.event.ModelEvent ;
 import com.sandy.scratchpad.colorstudio.ui.StudioActions ;
 import com.sandy.scratchpad.colorstudio.model.ColorInfo ;
@@ -13,6 +15,7 @@ import com.sandy.scratchpad.colorstudio.ui.wheel.layers.GamutLayer ;
 import com.sandy.scratchpad.colorstudio.ui.wheel.layers.LiveMixLayer ;
 import com.sandy.scratchpad.colorstudio.ui.wheel.layers.MixesLayer ;
 import com.sandy.scratchpad.colorstudio.ui.wheel.layers.PaintsLayer ;
+import com.sandy.scratchpad.colorstudio.ui.wheel.layers.TargetLayer ;
 import com.sandy.scratchpad.colorstudio.ui.wheel.layers.WheelBackgroundLayer ;
 import com.sandy.scratchpad.colorstudio.ui.wheel.layers.WheelFillLayer ;
 import com.sandy.scratchpad.colorstudio.ui.wheel.layers.WheelFrameLayer ;
@@ -26,6 +29,7 @@ import java.awt.Dimension ;
 import java.awt.Graphics ;
 import java.awt.Graphics2D ;
 import java.awt.RenderingHints ;
+import java.awt.Toolkit ;
 import java.awt.event.MouseAdapter ;
 import java.awt.event.MouseEvent ;
 import java.util.List ;
@@ -36,7 +40,8 @@ import java.util.List ;
  * mix. Later milestones add image clusters and the target.
  *
  * Click a colour to select it, double-click (or Ctrl-Shift-click) to add
- * it to the mix, Ctrl-click to add it to the palette, drag it to the mixing pane or the
+ * it to the mix, Ctrl-click to add it to the palette, Option-Shift-click
+ * anywhere to make that colour the target, drag it to the mixing pane or the
  * palette list, right-click for a menu. Hover for its name, r and theta.
  */
 public class ColourWheelComponent extends JComponent {
@@ -54,6 +59,10 @@ public class ColourWheelComponent extends JComponent {
     private String pressedId ;
     private Point  pressedPoint ;
 
+    /** Set while the target ring is pressed: where it was grabbed, and where it is being dragged to. */
+    private Point      targetGrab ;
+    private WheelPoint targetDrag ;
+
     public ColourWheelComponent( StudioModel model, StudioActions actions ) {
         this.model = model ;
         this.hits  = new WheelHitTester( model ) ;
@@ -67,7 +76,8 @@ public class ColourWheelComponent extends JComponent {
                 new GamutLayer( model ),
                 new PaintsLayer( model ),
                 new MixesLayer( model ),
-                new LiveMixLayer( model ) ) ;
+                new LiveMixLayer( model ),
+                new TargetLayer( model, () -> targetDrag ) ) ;
         setTransferHandler( new DragOut() ) ;
 
         setOpaque( false ) ;
@@ -82,6 +92,7 @@ public class ColourWheelComponent extends JComponent {
                 e instanceof ModelEvent.ViewChanged      ||
                 e instanceof ModelEvent.PaletteChanged   ||
                 e instanceof ModelEvent.MixingChanged    ||
+                e instanceof ModelEvent.TargetChanged    ||
                 e instanceof ModelEvent.SupplyLoaded ) {
                 repaint() ;
             }
@@ -94,6 +105,19 @@ public class ColourWheelComponent extends JComponent {
             @Override
             public void mousePressed( MouseEvent e ) {
                 pressedId    = null ;
+                targetGrab   = null ;
+                targetDrag   = null ;
+                // A plain press on the target ring grabs it, to drag it somewhere else
+                if( e.getButton() == MouseEvent.BUTTON1 && e.getClickCount() == 1 && !e.isAltDown()
+                    && !e.isShiftDown() && !e.isControlDown() && !e.isMetaDown() && onTarget( e.getPoint() ) ) {
+                    targetGrab = e.getPoint() ;
+                    return ;
+                }
+                // Option-Shift-click anywhere on the wheel: that colour becomes the target
+                if( e.getButton() == MouseEvent.BUTTON1 && e.isAltDown() && e.isShiftDown() ) {
+                    targetAt( e ) ;
+                    return ;
+                }
                 String id = idAt( e ) ;
                 if( id == null ) return ;
 
@@ -114,6 +138,14 @@ public class ColourWheelComponent extends JComponent {
 
             @Override
             public void mouseDragged( MouseEvent e ) {
+                if( targetGrab != null ) {
+                    if( targetDrag == null && targetGrab.distance( e.getPoint() ) <= DRAG_START_PX ) return ;
+                    WheelPoint w = geometry().toWheel( e.getX(), e.getY() ) ;
+                    targetDrag = new WheelPoint( w.getAngle(), Math.min( 1, w.getRadius() ) ) ;   // stays on the wheel
+                    setCursor( Cursor.getPredefinedCursor( Cursor.MOVE_CURSOR ) ) ;
+                    repaint() ;
+                    return ;
+                }
                 if( pressedId != null && pressedPoint.distance( e.getPoint() ) > DRAG_START_PX ) {
                     getTransferHandler().exportAsDrag( ColourWheelComponent.this, e, TransferHandler.COPY ) ;
                     pressedPoint = new Point( Integer.MIN_VALUE / 2, 0 ) ;   // once per press
@@ -121,13 +153,62 @@ public class ColourWheelComponent extends JComponent {
             }
 
             @Override
+            public void mouseReleased( MouseEvent e ) {
+                if( targetGrab == null ) return ;
+                WheelPoint to = targetDrag ;
+                targetGrab = null ;
+                targetDrag = null ;
+                if( to != null ) {
+                    // Let go: that point becomes the target, at the target's lightness (and the search starts)
+                    double L = model.getTarget().map( t -> t.placement().lightness() ).orElse( model.nextPickLightness() ) ;
+                    model.setTarget( Target.atWheel( to.getRadius(), to.getAngle(), L ) ) ;
+                }
+                else {
+                    // A click on the ring without moving: select what's underneath, as a click would
+                    String id = idAt( e ) ;
+                    if( id != null ) model.setSelection( id ) ;
+                }
+                mouseMoved( e ) ;
+                repaint() ;
+            }
+
+            @Override
             public void mouseMoved( MouseEvent e ) {
-                setCursor( idAt( e ) != null ? Cursor.getPredefinedCursor( Cursor.HAND_CURSOR )
-                                             : Cursor.getDefaultCursor() ) ;
+                Cursor c = onTarget( e.getPoint() ) ? Cursor.getPredefinedCursor( Cursor.MOVE_CURSOR )
+                         : idAt( e ) != null        ? Cursor.getPredefinedCursor( Cursor.HAND_CURSOR )
+                                                    : Cursor.getDefaultCursor() ;
+                setCursor( c ) ;
             }
         } ;
         addMouseListener( mouse ) ;
         addMouseMotionListener( mouse ) ;
+    }
+
+    /**
+     * The target from an Option-Shift-click: a paint or mix under the pointer
+     * gives its own colour; elsewhere on the wheel, the point at the lightness
+     * the last target had.
+     */
+    private void targetAt( MouseEvent e ) {
+        ColorInfo c = model.describe( idAt( e ) ).orElse( null ) ;
+        if( c != null ) {
+            model.setTarget( Target.ofColour( c.name(), c.color() ) ) ;
+            return ;
+        }
+        WheelPoint w = geometry().toWheel( e.getX(), e.getY() ) ;
+        if( w.getRadius() > 1.04 ) {   // a little slack at the rim
+            Toolkit.getDefaultToolkit().beep() ;
+            return ;
+        }
+        model.setTarget( Target.atWheel( w.getRadius(), w.getAngle(), model.nextPickLightness() ) ) ;
+    }
+
+    /** Whether the point is on the target's ring (or inside it), with a little slack for the ticks. */
+    private boolean onTarget( Point pt ) {
+        Target t = model.getTarget().orElse( null ) ;
+        if( t == null ) return false ;
+        WheelGeometry geo = geometry() ;
+        return geo.toPixel( t.wheelPoint() ).distance( pt ) <= TargetLayer.ringRadius( geo ) + 6 ;
     }
 
     /** The wheel's geometry at the current size. */
@@ -137,9 +218,13 @@ public class ColourWheelComponent extends JComponent {
 
     @Override
     public String getToolTipText( MouseEvent e ) {
+        if( targetGrab == null && onTarget( e.getPoint() ) ) {
+            Target t = model.getTarget().get() ;
+            return "<html>Target: " + t.describe() + "<br><small>Drag to move it; the search runs again when you let go</small></html>" ;
+        }
         ColorInfo c = model.describe( idAt( e ) ).orElse( null ) ;
         if( c == null ) return null ;
-        return String.format( "<html>%s%s · r %.2f · θ %d°<br><small>Double-click: add to mix · Ctrl-click: add to palette · "
+        return String.format( "<html>%s%s · r %.2f · θ %d°<br><small>Double-click: add to mix · Ctrl-click: add to palette · ⌥⇧-click: set as target · "
                               + "drag to the mix or palette · right-click: more</small></html>",
                               c.name(), c.isMix() ? " (mix)" : "", c.color().r(), Math.round( c.color().theta() ) ) ;
     }

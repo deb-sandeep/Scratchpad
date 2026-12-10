@@ -13,7 +13,6 @@ import com.sandy.scratchpad.colorstudio.ui.theme.UiKeys ;
 import javax.swing.BorderFactory ;
 import javax.swing.Box ;
 import javax.swing.BoxLayout ;
-import javax.swing.ButtonGroup ;
 import javax.swing.JButton ;
 import javax.swing.JCheckBox ;
 import javax.swing.JComboBox ;
@@ -57,7 +56,10 @@ public class FilterBar extends JPanel {
     private final JSpinner                      thetaTo   = thetaSpinner(  180 ) ;
     private final JComboBox<FillMode>           fillMode  = new JComboBox<>( FillMode.values() ) ;
     private final JLabel                        strengthLabel = new JLabel( "Strength" ) ;
-    private final JSlider                       strength  = new JSlider( 10, 100, 60 ) ;
+    private final JSlider                       strength  = new JSlider( 10, 100, 100 ) ;
+    private final JLabel                        sliceLabel = new JLabel( "L" ) ;
+    private final JSlider                       slice     = new JSlider( 5, 98, 65 ) ;
+    private final JLabel                        sliceValue = new JLabel( "0.65" ) ;
     private final JCheckBox                     labels    = new JCheckBox( "Labels" ) ;
     private final JCheckBox                     gamut     = new JCheckBox( "Achievable gamut" ) ;
     private final JButton                       reset     = new JButton( "Reset" ) ;
@@ -79,15 +81,14 @@ public class FilterBar extends JPanel {
         nameRow.add( name ) ;
         add( nameRow ) ;
 
-        // Row 2: family chips
-        ButtonGroup chipGroup = new ButtonGroup() ;
+        // Row 2: family chips, any number at once (a paint in any chosen family passes)
         JPanel chipRow = row() ;
-        chipGroup.add( allChip ) ;
         chipRow.add( allChip ) ;
+        allChip.setToolTipText( "Every family" ) ;
         for( HueFamily f : HueFamily.values() ) {
             JToggleButton b = chip( f.getDisplayName(), f ) ;
+            b.setToolTipText( "Show " + f.getDisplayName() + " paints too, or not; with none chosen, every family shows" ) ;
             chips.put( f, b ) ;
-            chipGroup.add( b ) ;
             chipRow.add( b ) ;
         }
         add( chipRow ) ;
@@ -108,9 +109,16 @@ public class FilterBar extends JPanel {
 
         // Row 4: fill, labels, reset
         strength.setPreferredSize( new Dimension( 90, strength.getPreferredSize().height ) ) ;
+        slice.setPreferredSize( new Dimension( 120, slice.getPreferredSize().height ) ) ;
+        slice.setToolTipText( "Lightness of the slice. It is the target's lightness: moving one moves the other" ) ;
+        sliceValue.setFont( new java.awt.Font( java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, sliceValue.getFont().getSize() ) ) ;
         JPanel viewRow = row() ;
         viewRow.add( new JLabel( "Wheel fill" ) ) ;
         viewRow.add( fillMode ) ;
+        viewRow.add( sliceLabel ) ;
+        viewRow.add( slice ) ;
+        viewRow.add( sliceValue ) ;
+        viewRow.add( Box.createHorizontalStrut( 6 ) ) ;
         viewRow.add( strengthLabel ) ;
         viewRow.add( strength ) ;
         viewRow.add( Box.createHorizontalStrut( 8 ) ) ;
@@ -139,8 +147,11 @@ public class FilterBar extends JPanel {
             @Override public void changedUpdate( DocumentEvent e ) { nameChanged() ; }
         } ) ;
 
-        allChip.addActionListener( e -> filter( model.getFilter().withFamily( null ) ) ) ;
-        chips.forEach( ( f, b ) -> b.addActionListener( e -> filter( model.getFilter().withFamily( f ) ) ) ) ;
+        allChip.addActionListener( e -> {
+            filter( model.getFilter().withFamily( null ) ) ;
+            syncFilter( model.getFilter() ) ;   // a click on "All" when already all would otherwise untick it
+        } ) ;
+        chips.forEach( ( f, b ) -> b.addActionListener( e -> filter( model.getFilter().withFamilyToggled( f ) ) ) ) ;
 
         minR.addChangeListener( e -> {
             minRValue.setText( String.format( "%.2f", minR.getValue() * 0.05 ) ) ;
@@ -151,6 +162,10 @@ public class FilterBar extends JPanel {
 
         fillMode.addActionListener( e -> view( model.getView().withFillMode( (FillMode) fillMode.getSelectedItem() ) ) ) ;
         strength.addChangeListener( e -> view( model.getView().withFillStrength( strength.getValue() / 100.0 ) ) ) ;
+        slice   .addChangeListener( e -> {
+            sliceValue.setText( String.format( "%.2f", slice.getValue() / 100.0 ) ) ;
+            view( model.getView().withSliceLightness( slice.getValue() / 100.0 ) ) ;
+        } ) ;
         labels  .addActionListener( e -> view( model.getView().withShowLabels( labels.isSelected() ) ) ) ;
         gamut   .addActionListener( e -> view( model.getView().withShowGamut( gamut.isSelected() ) ) ) ;
         gamut   .setToolTipText( "Outline of the colours the custom palette can mix" ) ;
@@ -181,7 +196,8 @@ public class FilterBar extends JPanel {
         syncing = true ;
         try {
             if( !name.getText().trim().equals( f.name() ) ) name.setText( f.name() ) ;
-            ( f.family() == null ? allChip : chips.get( f.family() ) ).setSelected( true ) ;
+            allChip.setSelected( f.families().isEmpty() ) ;
+            chips.forEach( ( fam, b ) -> b.setSelected( f.families().contains( fam ) ) ) ;
             minR.setValue( (int)Math.round( f.minR() / 0.05 ) ) ;
             minRValue.setText( String.format( "%.2f", f.minR() ) ) ;
             thetaFrom.setValue( f.thetaFrom() ) ;
@@ -197,6 +213,12 @@ public class FilterBar extends JPanel {
         try {
             fillMode.setSelectedItem( v.fillMode() ) ;
             strength.setValue( (int)Math.round( v.fillStrength() * 100 ) ) ;
+            slice   .setValue( (int)Math.round( v.sliceLightness() * 100 ) ) ;
+            sliceValue.setText( String.format( "%.2f", v.sliceLightness() ) ) ;
+            boolean sliceOn = v.fillMode() == FillMode.LIGHTNESS_SLICE ;
+            sliceLabel.setVisible( sliceOn ) ;
+            slice     .setVisible( sliceOn ) ;
+            sliceValue.setVisible( sliceOn ) ;
             labels  .setSelected( v.showLabels() ) ;
             gamut   .setSelected( v.showGamut() ) ;
             boolean fillOn = v.fillMode() != FillMode.OFF ;

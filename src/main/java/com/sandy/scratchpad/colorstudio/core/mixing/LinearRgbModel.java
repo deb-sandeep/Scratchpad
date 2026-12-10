@@ -25,6 +25,12 @@ public final class LinearRgbModel implements MixingModel {
 
     @Override
     public ResolvedColor mix( List<Part> parts ) {
+        RgbColor rgb = mixRgb( parts ) ;
+        return new ResolvedColor( WheelMapper.fromRgb( rgb ), rgb ) ;
+    }
+
+    @Override
+    public RgbColor mixRgb( List<Part> parts ) {
         double r = 0, g = 0, b = 0, total = 0 ;
         for( Part p : parts ) {
             RgbColor c = p.color().rgb() ;
@@ -33,8 +39,7 @@ public final class LinearRgbModel implements MixingModel {
             b += p.weight() * toLinear( c.getBlue() ) ;
             total += p.weight() ;
         }
-        RgbColor rgb = new RgbColor( toSrgb( r / total ), toSrgb( g / total ), toSrgb( b / total ) ) ;
-        return new ResolvedColor( WheelMapper.fromRgb( rgb ), rgb ) ;
+        return new RgbColor( toSrgb( r / total ), toSrgb( g / total ), toSrgb( b / total ) ) ;
     }
 
     static double toLinear( int channel ) {

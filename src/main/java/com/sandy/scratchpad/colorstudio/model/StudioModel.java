@@ -9,6 +9,8 @@ import com.sandy.scratchpad.colorstudio.core.mixing.Dilution ;
 import com.sandy.scratchpad.colorstudio.core.mixing.MixExplainer ;
 import com.sandy.scratchpad.colorstudio.core.mixing.MixingModel ;
 import com.sandy.scratchpad.colorstudio.core.mixing.MixingModels ;
+import com.sandy.scratchpad.colorstudio.core.mixing.OkLab ;
+import com.sandy.scratchpad.colorstudio.core.mixing.OptimalMixSearch ;
 import com.sandy.scratchpad.colorstudio.core.mixing.ResolvedColor ;
 import com.sandy.scratchpad.colorstudio.core.palette.ColorRef ;
 import com.sandy.scratchpad.colorstudio.core.palette.CustomPalette ;
@@ -70,6 +72,13 @@ public class StudioModel {
     private MixingState    mixing       = MixingState.EMPTY ;
     private ResolvedColor  liveFull     = null ;   // straight from the tube
     private ResolvedColor  live         = null ;   // at the pane's strength
+
+    private Target         target         = null ;
+    private boolean        followingTarget = false ;
+    private SearchSettings searchSettings = SearchSettings.DEFAULT ;
+    private List<OptimalMixSearch.Result> searchResults = List.of() ;
+    private MixingState    beforeSearch   = null ;   // the pane before a search result filled it
+    private MixingState    lastFilled     = null ;   // what the last search result put in the pane
 
     public static final String UNTITLED = "Untitled" ;
 
@@ -337,8 +346,29 @@ public class StudioModel {
         if( resolve( ref ).isEmpty() ) return false ;
         MixingState after = mixing.withAdded( ref ) ;
         if( after.equals( mixing ) ) return false ;
+        startNewCase() ;
         setMixing( after ) ;
         return true ;
+    }
+
+    /** Empties the wells. Starts a new case, so the target goes too. */
+    public void clearMixing() {
+        startNewCase() ;
+        setMixing( mixing.cleared() ) ;
+    }
+
+    /**
+     * Adding a colour by hand, clearing the pane or loading a saved mix
+     * starts a new case: the target, the search results and the mix to go
+     * back to no longer apply. Tuning parts, strength, name or model doesn't.
+     */
+    private void startNewCase() {
+        boolean searchState = !searchResults.isEmpty() || beforeSearch != null ;
+        beforeSearch  = null ;
+        lastFilled    = null ;
+        searchResults = List.of() ;
+        setTarget( null ) ;
+        if( searchState ) fireSearch() ;
     }
 
     /** True if the colour can go into the pane now. */
@@ -350,6 +380,7 @@ public class StudioModel {
     /** Puts a saved mix's recipe, name and model into the pane, to adjust it or use it as a start. */
     public void loadMixIntoPane( String mixId ) {
         // An automatic name is left blank, so it follows the recipe as it is edited
+        if( palette.mix( mixId ).isPresent() ) startNewCase() ;
         palette.mix( mixId ).ifPresent( m -> setMixing( new MixingState( m.recipe(), hasAutoName( m ) ? "" : m.name(),
                                                                          m.modelId(), m.strength(), m.id() ) ) ) ;
     }
@@ -487,6 +518,116 @@ public class StudioModel {
     }
 
     /** Asks the wheel to point out a position briefly. */
+    // ---------------- Target and optimal-mix search ----------------
+
+    public Optional<Target> getTarget() {
+        return Optional.ofNullable( target ) ;
+    }
+
+    /** null clears the target. Earlier search results no longer apply. */
+    public void setTarget( Target t ) {
+        if( Objects.equals( t, target ) ) return ;
+        target = t ;
+        fire( new ModelEvent.TargetChanged( target ) ) ;
+        if( t != null ) {
+            followingTarget = true ;   // a slice clamped short of a very light or dark target mustn't change it
+            try     { setView( view.withSliceLightness( t.placement().lightness() ) ) ; }
+            finally { followingTarget = false ; }
+        }
+        if( !searchResults.isEmpty() ) {
+            searchResults = List.of() ;
+            fireSearch() ;
+        }
+    }
+
+    /** Keeps the target's r and θ, at a new lightness. */
+    public void setTargetLightness( double lightness ) {
+        if( target != null ) setTarget( target.withLightness( lightness ) ) ;
+    }
+
+    /** Lightness for the next wheel pick: the slice's, which follows the target's. */
+    public double nextPickLightness() {
+        return view.sliceLightness() ;
+    }
+
+    /** ΔE × 100 between the live mix and the target, if there are both. */
+    public Optional<Double> liveMixDelta() {
+        if( target == null || live == null ) return Optional.empty() ;
+        return Optional.of( OkLab.display( OkLab.deltaE( live.rgb(), target.rgb() ) ) ) ;
+    }
+
+    public SearchSettings getSearchSettings() {
+        return searchSettings ;
+    }
+
+    public void setSearchSettings( SearchSettings s ) {
+        if( s.equals( searchSettings ) ) return ;
+        searchSettings = s ;
+        fireSearch() ;
+    }
+
+    /**
+     * A search for the current target, ready to run (on any thread): every
+     * supply paint and every mix in the palette, with the pane's mixing model.
+     */
+    public Optional<OptimalMixSearch> newSearch() {
+        if( target == null ) return Optional.empty() ;
+        return Optional.of( new OptimalMixSearch( getMixingModel(), searchPool(), searchSettings.toSearch() ) ) ;
+    }
+
+    List<OptimalMixSearch.Candidate> searchPool() {
+        List<OptimalMixSearch.Candidate> pool = new ArrayList<>() ;
+        for( PaletteColor p : supply.getAll() ) {
+            ColorRef ref = ColorRef.of( p.getName() ) ;
+            resolve( ref ).ifPresent( c -> pool.add( new OptimalMixSearch.Candidate( ref, c, palette.contains( ref ) ) ) ) ;
+        }
+        for( Mix m : palette.mixList() ) {
+            resolve( m.ref() ).ifPresent( c -> pool.add( new OptimalMixSearch.Candidate( m.ref(), c, true ) ) ) ;
+        }
+        return pool ;
+    }
+
+    public List<OptimalMixSearch.Result> getSearchResults() {
+        return searchResults ;
+    }
+
+    /** Keeps a finished search's results and fills the pane with the best one. */
+    public void searchFinished( List<OptimalMixSearch.Result> results ) {
+        searchResults = List.copyOf( results ) ;
+        if( results.isEmpty() ) fireSearch() ;
+        else                    applySearchResult( results.get( 0 ) ) ;
+    }
+
+    /**
+     * Puts a search result in the mixing pane (a new, unsaved mix). What the
+     * pane held before the first result can be brought back with
+     * {@link #restoreMixBeforeSearch}.
+     */
+    public void applySearchResult( OptimalMixSearch.Result r ) {
+        if( beforeSearch == null || !mixing.equals( lastFilled ) ) beforeSearch = mixing ;
+        MixingState filled = new MixingState( r.recipe(), "", mixing.modelId(), r.strength(), null ) ;
+        lastFilled = filled ;
+        setMixing( filled ) ;
+        fireSearch() ;
+    }
+
+    public boolean canRestoreMixBeforeSearch() {
+        return beforeSearch != null ;
+    }
+
+    public void restoreMixBeforeSearch() {
+        if( beforeSearch == null ) return ;
+        MixingState back = beforeSearch ;
+        beforeSearch = null ;
+        lastFilled   = null ;
+        setMixing( back ) ;
+        fireSearch() ;
+    }
+
+    private void fireSearch() {
+        fire( new ModelEvent.SearchChanged( searchSettings, searchResults, beforeSearch != null ) ) ;
+    }
+
     public void requestLocate( WheelPoint p ) {
         fire( new ModelEvent.LocateRequested( p ) ) ;
     }
@@ -539,5 +680,9 @@ public class StudioModel {
         if( v.equals( view ) ) return ;
         view = v ;
         fire( new ModelEvent.ViewChanged( v ) ) ;
+        // The slice and the target share one lightness (unless the target is what moved the slice)
+        if( !followingTarget && target != null && Math.abs( target.placement().lightness() - v.sliceLightness() ) > 1e-9 ) {
+            setTargetLightness( v.sliceLightness() ) ;
+        }
     }
 }

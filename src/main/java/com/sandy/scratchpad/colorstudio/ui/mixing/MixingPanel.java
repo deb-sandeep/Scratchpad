@@ -20,14 +20,14 @@ import java.awt.Component ;
 /**
  * Column 2, bottom: the mixing pane. The board (wells and mixing zone) on
  * the left, the result and its explanation on the right. The header holds
- * the mixing model and Clear. The target strip joins it in M5.
+ * the mixing model and Clear; the target strip and search sit above the board.
  */
 public class MixingPanel extends SectionPanel {
 
     private final JComboBox<MixingModel> modelBox = new JComboBox<>( MixingModels.ALL.toArray( new MixingModel[0] ) ) ;
     private boolean syncing ;
 
-    public MixingPanel( StudioModel model ) {
+    public MixingPanel( StudioModel model, MixSearchRunner runner ) {
         super( "Mixing" ) ;
 
         JLabel modelLabel = new JLabel( "Model:" ) ;
@@ -49,8 +49,8 @@ public class MixingPanel extends SectionPanel {
         } ) ;
 
         JButton clear = new JButton( "Clear" ) ;
-        clear.setToolTipText( "Empty all the wells" ) ;
-        clear.addActionListener( e -> model.setMixing( model.getMixing().cleared() ) ) ;
+        clear.setToolTipText( "Empty all the wells and clear the target" ) ;
+        clear.addActionListener( e -> model.clearMixing() ) ;
 
         addHeaderControl( modelLabel ) ;
         addHeaderControl( modelBox ) ;
@@ -61,6 +61,7 @@ public class MixingPanel extends SectionPanel {
         result.setBorder( null ) ;
 
         JPanel body = new JPanel( new BorderLayout() ) ;
+        body.add( new TargetStrip( model, runner ), BorderLayout.NORTH ) ;
         body.add( new MixingBoard( model ), BorderLayout.CENTER ) ;
         body.add( result,                   BorderLayout.EAST ) ;
         setBody( body ) ;

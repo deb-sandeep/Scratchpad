@@ -70,4 +70,23 @@ public class WheelFilterTest {
         assertEquals( new ModelEvent.SelectionChanged( "Burnt Sienna" ), events.get( 1 ) ) ;
         assertEquals( "Burnt Sienna", model.getSelectedPaint().orElseThrow().getName() ) ;
     }
+
+    @Test
+    public void familiesCombineWithOr() throws Exception {
+        PaletteManager supply = PaletteManager.fromDefaultConfig() ;
+        Set<String> blue   = WheelFilter.NONE.withFamily( HueFamily.BLUE ).matchingNames( supply ) ;
+        Set<String> yellow = WheelFilter.NONE.withFamily( HueFamily.YELLOW ).matchingNames( supply ) ;
+        WheelFilter both = WheelFilter.NONE.withFamilyToggled( HueFamily.BLUE ).withFamilyToggled( HueFamily.YELLOW ) ;
+        Set<String> expected = new java.util.LinkedHashSet<>( blue ) ;
+        expected.addAll( yellow ) ;
+        assertEquals( expected.size(), both.matchingNames( supply ).size() ) ;
+        assertTrue( both.matchingNames( supply ).containsAll( expected ) ) ;
+
+        // Toggling off again, and all six, both mean "every family"
+        assertEquals( Set.of( HueFamily.YELLOW ), both.withFamilyToggled( HueFamily.BLUE ).families() ) ;
+        assertTrue( both.withFamilyToggled( HueFamily.BLUE ).withFamilyToggled( HueFamily.YELLOW ).isNone() ) ;
+        WheelFilter all = WheelFilter.NONE ;
+        for( HueFamily f : HueFamily.values() ) all = all.withFamilyToggled( f ) ;
+        assertTrue( all.isNone() ) ;
+    }
 }
