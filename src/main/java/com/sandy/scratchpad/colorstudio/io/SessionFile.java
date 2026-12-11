@@ -33,8 +33,8 @@ import java.util.List ;
  *   "results": { recipes, beforeSearch, lastFilled }   the last search, or null
  *   "layout":  { theme, column1Fraction, column3Width, inspectorHeight, imageFraction,
  *                imageZoom, imageCentreX, imageCentreY, hiddenPanels, imageMaximized },
- *   "image":   { path, valueView, valueStudy, grid, sampleX, sampleY }
- *              or null; zoom and position are in "layout"; grid (on/off) absent in older sessions }
+ *   "image":   { path, valueView, valueStudy, grid, crop: { x, y, width, height }, lineSketch, sampleX, sampleY }
+ *              or null; zoom and position are in "layout"; grid, crop and lineSketch absent in older sessions }
  * </pre>
  *
  * Plain data only: the UI turns it into model state and back.
@@ -121,23 +121,41 @@ public final class SessionFile {
      * be), whether the value view is on, the value study's number of values
      * (null or absent when off, as in older sessions), the grid over the
      * image is on (null or absent in older sessions: off; its columns, rows
-     * and colour are app preferences), and
-     * the eyedropper's last sample (image pixels; null for none). The
+     * and colour are app preferences), the crop (the rectangle of the file's
+     * pixels in use; null or absent for none: the file itself is never
+     * changed by it), the line sketch's detail (null or absent when off),
+     * and the eyedropper's last sample (pixels of the cropped image; null
+     * for none). The
      * operations list comes with M8.
      */
-    public record ImageData( String path, boolean valueView, Integer valueStudy, Boolean grid,
-                             Integer sampleX, Integer sampleY ) {
+    public record ImageData( String path, boolean valueView, Integer valueStudy, Boolean grid, CropData crop,
+                             Integer lineSketch, Integer sampleX, Integer sampleY ) {
+
+        /** Without a line sketch. */
+        public ImageData( String path, boolean valueView, Integer valueStudy, Boolean grid, CropData crop,
+                          Integer sampleX, Integer sampleY ) {
+            this( path, valueView, valueStudy, grid, crop, null, sampleX, sampleY ) ;
+        }
+
+        /** Not cropped. */
+        public ImageData( String path, boolean valueView, Integer valueStudy, Boolean grid,
+                          Integer sampleX, Integer sampleY ) {
+            this( path, valueView, valueStudy, grid, null, sampleX, sampleY ) ;
+        }
 
         /** Without a grid. */
         public ImageData( String path, boolean valueView, Integer valueStudy, Integer sampleX, Integer sampleY ) {
-            this( path, valueView, valueStudy, null, sampleX, sampleY ) ;
+            this( path, valueView, valueStudy, null, null, sampleX, sampleY ) ;
         }
 
         /** With the value study off and no grid. */
         public ImageData( String path, boolean valueView, Integer sampleX, Integer sampleY ) {
-            this( path, valueView, null, null, sampleX, sampleY ) ;
+            this( path, valueView, null, null, null, sampleX, sampleY ) ;
         }
     }
+
+    /** A rectangle of the image file's pixels. */
+    public record CropData( int x, int y, int width, int height ) {}
 
     public record Part( String id, int parts ) {}
 
@@ -251,7 +269,8 @@ public final class SessionFile {
     /** The image with its path changed (absolute on read, relative on write); null for none. */
     private static ImageData image( ImageData d, java.util.function.UnaryOperator<String> path ) {
         if( d == null || d.path() == null || d.path().isBlank() ) return null ;
-        return new ImageData( path.apply( d.path() ), d.valueView(), d.valueStudy(), d.grid(), d.sampleX(), d.sampleY() ) ;
+        return new ImageData( path.apply( d.path() ), d.valueView(), d.valueStudy(), d.grid(), d.crop(),
+                              d.lineSketch(), d.sampleX(), d.sampleY() ) ;
     }
 
     /** "study.session.json" → "study". */

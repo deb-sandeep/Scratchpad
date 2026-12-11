@@ -3,6 +3,7 @@ package com.sandy.scratchpad.colorstudio.ui;
 import com.sandy.scratchpad.colorstudio.ui.SessionDocument.AutosaveResult ;
 
 import javax.swing.ButtonGroup ;
+import javax.swing.JCheckBoxMenuItem ;
 import javax.swing.JMenu ;
 import javax.swing.JOptionPane ;
 import javax.swing.JRadioButtonMenuItem ;
@@ -24,6 +25,10 @@ import java.util.prefs.Preferences ;
  * is an app preference, not part of the session; 0 means off. Results go
  * to the status bar, never to a dialog, and nothing is saved while a
  * dialog is open (the user may be in the middle of Save as or Open).
+ *
+ * Also "Save on exit" (an app preference, off by default): on quitting, the
+ * session and its palettes are saved without asking, the same way the timer
+ * saves them ({@link #saveOnExit()}).
  */
 public final class Autosave {
 
@@ -31,7 +36,8 @@ public final class Autosave {
     public static final int[] PRESETS     = { 30, 60, 120, 300 } ;
     public static final int   MIN_SECONDS = 5 ;
 
-    private static final String PREF_SECONDS = "autosaveSeconds" ;
+    private static final String PREF_SECONDS      = "autosaveSeconds" ;
+    private static final String PREF_SAVE_ON_EXIT = "saveSessionOnExit" ;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern( "HH:mm:ss" ) ;
 
     private final SessionDocument          doc ;
@@ -39,7 +45,8 @@ public final class Autosave {
     private final Timer                    timer ;
     private final List<Consumer<String>>   statusListeners  = new CopyOnWriteArrayList<>() ;
     private final List<Runnable>           settingListeners = new CopyOnWriteArrayList<>() ;
-    private int seconds ;
+    private int     seconds ;
+    private boolean onExit ;
 
     public Autosave( SessionDocument doc ) {
         this( doc, Preferences.userNodeForPackage( Autosave.class ) ) ;
@@ -50,6 +57,7 @@ public final class Autosave {
         this.prefs = prefs ;
         this.timer = new Timer( 1000, e -> tick() ) ;
         this.seconds = clamp( prefs.getInt( PREF_SECONDS, 0 ) ) ;
+        this.onExit  = prefs.getBoolean( PREF_SAVE_ON_EXIT, false ) ;
         restartTimer() ;
     }
 
@@ -67,6 +75,34 @@ public final class Autosave {
         restartTimer() ;
         settingListeners.forEach( Runnable::run ) ;
         status( s == 0 ? "Autosave off" : "Autosave every " + describe( s ) ) ;
+    }
+
+    /** True if the session is saved, without asking, on quitting. */
+    public boolean isSaveOnExit() {
+        return onExit ;
+    }
+
+    /** Turns saving on exit on or off, and remembers it. */
+    public void setSaveOnExit( boolean on ) {
+        if( on == onExit ) return ;
+        onExit = on ;
+        prefs.putBoolean( PREF_SAVE_ON_EXIT, on ) ;
+        settingListeners.forEach( Runnable::run ) ;
+        status( on ? "The session will be saved on exit" : "Save on exit off" ) ;
+    }
+
+    /**
+     * On quitting, with Save on exit on: saves the session and its palettes
+     * that have files, without asking. True if nothing is left unsaved by it,
+     * so the usual questions can be skipped for the session; false if the
+     * session has no file yet, a palette has none, or saving failed (then
+     * the usual questions should be asked, so nothing is lost). Always false
+     * when Save on exit is off.
+     */
+    public boolean saveOnExit() {
+        if( !onExit ) return false ;
+        AutosaveResult r = doc.autosave() ;
+        return r.outcome() == AutosaveResult.Outcome.SAVED || r.outcome() == AutosaveResult.Outcome.NOTHING_TO_SAVE ;
     }
 
     /** Messages for the status bar: saved, paused, failed, setting changed. */
@@ -90,7 +126,10 @@ public final class Autosave {
         return m + " min" + ( rest == 0 ? "" : " " + rest + " s" ) ;
     }
 
-    /** File → Autosave session: Off, the presets, and Custom… for any number of seconds. */
+    /**
+     * File → Autosave session: Off, the presets, and Custom… for any number
+     * of seconds; then Save on exit.
+     */
     public JMenu buildMenu( Component parent ) {
         JMenu menu = new JMenu( "Autosave session" ) ;
         menu.setToolTipText( "Save the open session (and its palette) on a timer, if it has a file and unsaved changes" ) ;
@@ -119,8 +158,18 @@ public final class Autosave {
         menu.addSeparator() ;
         menu.add( custom ) ;
 
+        JCheckBoxMenuItem exit = new JCheckBoxMenuItem( "Save on exit", onExit ) ;
+        exit.setToolTipText( "On quitting, save the session (and its palettes) without asking. "
+                             + "A session or palette that has never been saved still asks for a file" ) ;
+        exit.addActionListener( e -> setSaveOnExit( exit.isSelected() ) ) ;
+        menu.addSeparator() ;
+        menu.add( exit ) ;
+
         follow( off, presets, custom ) ;
-        settingListeners.add( () -> follow( off, presets, custom ) ) ;
+        settingListeners.add( () -> {
+            follow( off, presets, custom ) ;
+            exit.setSelected( onExit ) ;
+        } ) ;
         return menu ;
     }
 

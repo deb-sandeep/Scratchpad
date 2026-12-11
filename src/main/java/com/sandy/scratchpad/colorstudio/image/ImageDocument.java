@@ -2,6 +2,7 @@ package com.sandy.scratchpad.colorstudio.image;
 
 import com.sandy.scratchpad.colorstudio.colorwheel.RgbColor ;
 import com.sandy.scratchpad.colorstudio.image.analysis.ColourClusters ;
+import com.sandy.scratchpad.colorstudio.image.filter.LineSketch ;
 import com.sandy.scratchpad.colorstudio.image.filter.ValueStudy ;
 import com.sandy.scratchpad.colorstudio.image.filter.ValueView ;
 import com.sandy.scratchpad.colorstudio.image.sampling.Sampler ;
@@ -37,6 +38,8 @@ public final class ImageDocument {
     private volatile ValueStudy    study ;   // the last value study made
     private volatile List<ColourClusters.Cluster> clusters ;   // the last clusters made, and their k
     private volatile int           clustersK ;
+    private volatile BufferedImage sketch ;          // the last line sketch made, and its detail
+    private volatile int           sketchDetail ;
 
     private ImageDocument( File source, BufferedImage original ) {
         this.source   = source ;
@@ -63,6 +66,20 @@ public final class ImageDocument {
     public static ImageDocument of( File source, BufferedImage img ) {
         Objects.requireNonNull( img ) ;
         return new ImageDocument( source, toRgb( img ) ) ;
+    }
+
+    /**
+     * A copy of part of the image (its own pixels, renders made afresh),
+     * keeping the source file: a logical crop.
+     */
+    public ImageDocument cropped( int x, int y, int w, int h ) {
+        if( x < 0 || y < 0 || w < 1 || h < 1 || x + w > width() || y + h > height() )
+            throw new IllegalArgumentException( "crop outside the image: " + x + "," + y + " " + w + "×" + h ) ;
+        BufferedImage part = new BufferedImage( w, h, BufferedImage.TYPE_INT_RGB ) ;
+        Graphics2D g = part.createGraphics() ;
+        g.drawImage( original, 0, 0, w, h, x, y, x + w, y + h, null ) ;
+        g.dispose() ;
+        return new ImageDocument( source, part ) ;
     }
 
     public File source() {
@@ -96,6 +113,28 @@ public final class ImageDocument {
     /** The value view if it has been made already. */
     public Optional<BufferedImage> valueImageIfReady() {
         return Optional.ofNullable( value ) ;
+    }
+
+    /**
+     * The image as line art at this level of detail
+     * ({@link LineSketch#MIN_DETAIL}–{@link LineSketch#MAX_DETAIL}); the last
+     * one made is kept. Empty if cancelled.
+     */
+    public Optional<BufferedImage> lineSketch( int detail, BooleanSupplier cancelled ) {
+        BufferedImage s = lineSketchIfReady( detail ).orElse( null ) ;
+        if( s != null ) return Optional.of( s ) ;
+        s = LineSketch.render( original, detail, cancelled ) ;
+        if( s == null ) return Optional.empty() ;
+        synchronized( this ) {
+            sketch       = s ;
+            sketchDetail = detail ;
+        }
+        return Optional.of( s ) ;
+    }
+
+    /** The line sketch at this detail, if it has been made. */
+    public synchronized Optional<BufferedImage> lineSketchIfReady( int detail ) {
+        return sketch != null && sketchDetail == detail ? Optional.of( sketch ) : Optional.empty() ;
     }
 
     /**

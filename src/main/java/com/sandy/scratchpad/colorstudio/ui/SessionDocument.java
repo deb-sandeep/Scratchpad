@@ -261,6 +261,9 @@ public class SessionDocument {
         return new SessionFile.ImageData( s.path().getAbsolutePath(), s.valueView(),
                                           s.studyOn() ? s.valueStudy() : null,
                                           s.grid() ? Boolean.TRUE : null,
+                                          s.crop() == null ? null : new SessionFile.CropData( s.crop().x(), s.crop().y(),
+                                                                                             s.crop().width(), s.crop().height() ),
+                                          s.sketchOn() ? s.lineSketch() : null,
                                           s.sample() == null ? null : s.sample().x(),
                                           s.sample() == null ? null : s.sample().y() ) ;
     }
@@ -367,7 +370,13 @@ public class SessionDocument {
                                       ? new ImageState.Pixel( img.sampleX(), img.sampleY() ) : null ;
             int study = img.valueStudy() == null ? 0 : Math.max( 2, Math.min( 9, img.valueStudy() ) ) ;
             boolean grid = Boolean.TRUE.equals( img.grid() ) ;
-            model.restoreImage( new ImageState( new File( img.path() ), img.valueView(), study, grid, sample ) ) ;
+            int sketch = img.lineSketch() == null || img.lineSketch() <= 0 ? 0
+                       : Math.min( com.sandy.scratchpad.colorstudio.image.filter.LineSketch.MAX_DETAIL, img.lineSketch() ) ;
+            SessionFile.CropData cd = img.crop() ;
+            ImageState.Crop crop = cd != null && cd.x() >= 0 && cd.y() >= 0 && cd.width() > 0 && cd.height() > 0
+                                   ? new ImageState.Crop( cd.x(), cd.y(), cd.width(), cd.height() ) : null ;   // checked against the image once it loads
+            model.restoreImage( new ImageState( new File( img.path() ), img.valueView(), study, grid, crop,
+                                                sketch, sample ) ) ;
         }
     }
 

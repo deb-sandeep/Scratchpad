@@ -382,6 +382,7 @@ public class ImageCanvas extends JComponent implements Scrollable {
         paintOverlay( g, w, h ) ;
         paintGrid( g, w, h ) ;
         paintSample( g ) ;
+        if( tool != null ) tool.paint( this, g ) ;
         g.dispose() ;
     }
 

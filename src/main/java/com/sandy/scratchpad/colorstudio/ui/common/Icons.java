@@ -36,7 +36,7 @@ public final class Icons {
         TRASH, LIST, RESTORE, STOP, ADD_TO_PALETTE,
         ADD_TO_MIX, CHECK, SAVE_AS_NEW, RESET, MAXIMIZE,
         UNMAXIMIZE, SAVE_AS, REMOVE_FROM_PALETTE, VALUE_STUDY, EXPORT, EXTRACT_PALETTE,
-        GRID
+        GRID, CROP, FREEFORM, ROTATE, OPTIONS, SKETCH, FADE
     }
 
     private Icons() {}
@@ -356,6 +356,58 @@ public final class Icons {
                 g.setColor( ink ) ;
                 break ;
             }
+            case CROP:            // two crossing L-shaped crop marks
+                polyline( g, 4.5, 1, 4.5, 11.5, 15, 11.5 ) ;
+                polyline( g, 1, 4.5, 11.5, 4.5, 11.5, 15 ) ;
+                break ;
+            case SKETCH: {        // a pencil that has drawn a wavy line
+                Path2D wave = new Path2D.Double() ;
+                wave.moveTo( 1.2, 13.8 ) ;
+                wave.curveTo( 3, 10.5, 4.5, 15.5, 6.2, 12.6 ) ;
+                g.draw( wave ) ;
+                Path2D pencil = new Path2D.Double() ;
+                pencil.moveTo( 6.6, 11.6 ) ;
+                pencil.lineTo( 7.2, 8.8 ) ;
+                pencil.lineTo( 13.2, 2.8 ) ;
+                pencil.lineTo( 15.2, 4.8 ) ;
+                pencil.lineTo( 9.2, 10.8 ) ;
+                pencil.closePath() ;
+                g.draw( pencil ) ;
+                g.draw( new Line2D.Double( 11.6, 4.4, 13.6, 6.4 ) ) ;
+                break ;
+            }
+            case FADE: {          // a square fading from solid to empty
+                g.draw( new RoundRectangle2D.Double( 1.5, 1.5, 13, 13, 2, 2 ) ) ;
+                for( int i = 0; i < 4; i++ ) {
+                    g.setColor( new Color( ink.getRed(), ink.getGreen(), ink.getBlue(), Math.max( 1, ink.getAlpha() * ( 4 - i ) / 4 ) ) ) ;
+                    g.fill( new Rectangle2D.Double( 1.5 + i * 3.25, 1.5, 3.25, 13 ) ) ;
+                }
+                g.setColor( ink ) ;
+                break ;
+            }
+            case FREEFORM:        // a dashed frame with a diagonal double arrow: any shape
+                g.setStroke( new BasicStroke( 1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, new float[]{ 2f, 1.6f }, 0f ) ) ;
+                g.draw( new Rectangle2D.Double( 1.5, 2.5, 13, 11 ) ) ;
+                g.setStroke( new BasicStroke( 1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND ) ) ;
+                g.draw( new Line2D.Double( 4.5, 10.5, 11.5, 5.5 ) ) ;
+                polyline( g, 8.6, 5.2, 11.5, 5.5, 11, 8.3 ) ;
+                polyline( g, 4.9, 7.7, 4.5, 10.5, 7.4, 10.8 ) ;
+                break ;
+            case ROTATE:          // a page on its side with a quarter-turn arrow
+                g.draw( new RoundRectangle2D.Double( 1.5, 7.5, 9, 6, 1.5, 1.5 ) ) ;
+                g.draw( new Arc2D.Double( 5.5, 1.5, 8, 8, 90, -90, Arc2D.OPEN ) ) ;
+                polyline( g, 11.7, 4, 13.5, 5.9, 15, 4 ) ;
+                break ;
+            case OPTIONS:         // three sliders
+                for( int i = 0; i < 3; i++ ) {
+                    double yy = 3.5 + i * 4.5, knob = new double[]{ 10, 5, 8.5 }[i] ;
+                    g.draw( new Line2D.Double( 1.5, yy, 14.5, yy ) ) ;
+                    g.setColor( paper ) ;
+                    g.fill( new Ellipse2D.Double( knob - 1.8, yy - 1.8, 3.6, 3.6 ) ) ;
+                    g.setColor( ink ) ;
+                    g.draw( new Ellipse2D.Double( knob - 1.8, yy - 1.8, 3.6, 3.6 ) ) ;
+                }
+                break ;
             case GRID:            // a frame split into thirds
                 g.draw( new RoundRectangle2D.Double( 1.5, 1.5, 13, 13, 2, 2 ) ) ;
                 g.draw( new Line2D.Double( 5.8, 1.5, 5.8, 14.5 ) ) ;

@@ -81,7 +81,8 @@ public class StudioModel {
     private boolean        restoring       = false ;
 
     private ImageState     image          = null ;   // which image, value view, sample position
-    private ImageDocument  imageDoc       = null ;   // its pixels, once loaded
+    private ImageDocument  imageDoc       = null ;   // its pixels in use (cropped, if there is a crop), once loaded
+    private ImageDocument  imageFull      = null ;   // the file's pixels, uncropped
     private ImageSample    imageSample    = null ;
     private SearchSettings searchSettings = SearchSettings.DEFAULT ;
     private List<OptimalMixSearch.Result> searchResults = List.of() ;
@@ -628,9 +629,14 @@ public class StudioModel {
         return Optional.ofNullable( image ) ;
     }
 
-    /** The image's pixels, once loaded. */
+    /** The image's pixels in use (cropped, if the image has a crop), once loaded. */
     public Optional<ImageDocument> getImageDocument() {
         return Optional.ofNullable( imageDoc ) ;
+    }
+
+    /** All of the file's pixels, ignoring the crop (e.g. to choose a new crop), once loaded. */
+    public Optional<ImageDocument> getFullImageDocument() {
+        return Optional.ofNullable( imageFull ) ;
     }
 
     public Optional<ImageSample> getImageSample() {
@@ -642,7 +648,8 @@ public class StudioModel {
      * arrive later through {@link #imageLoaded}: the UI loads them.
      */
     public void openImage( File file ) {
-        restoreImage( image != null ? new ImageState( file, image.valueView(), image.valueStudy(), image.grid(), null )
+        restoreImage( image != null ? new ImageState( file, image.valueView(), image.valueStudy(), image.grid(), null,
+                                                      image.lineSketch(), null )
                                     : new ImageState( file, false, null ) ) ;
     }
 
@@ -650,6 +657,7 @@ public class StudioModel {
     public void restoreImage( ImageState state ) {
         image       = state ;
         imageDoc    = null ;
+        imageFull   = null ;
         imageSample = null ;
         fire( new ModelEvent.ImageChanged( image, null ) ) ;
         fire( new ModelEvent.ImageSampleChanged( null ) ) ;
@@ -661,23 +669,30 @@ public class StudioModel {
             || !doc.source().getAbsoluteFile().equals( image.path().getAbsoluteFile() ) ) {
             return ;
         }
-        imageDoc = doc ;
+        imageFull = doc ;
+        ImageState.Crop c = image.crop() ;
+        if( c != null && ( !c.fits( doc.width(), doc.height() ) || c.isWhole( doc.width(), doc.height() ) ) ) {
+            image = image.withCrop( null ) ;   // the file changed size since the crop was made (or the crop is the whole of it)
+            c     = null ;
+        }
+        imageDoc = c == null ? doc : doc.cropped( c.x(), c.y(), c.width(), c.height() ) ;
         ImageState.Pixel p = image.sample() ;
-        imageSample = p != null && doc.contains( p.x(), p.y() ) ? readSample( p.x(), p.y() ) : null ;
+        imageSample = p != null && imageDoc.contains( p.x(), p.y() ) ? readSample( p.x(), p.y() ) : null ;
         if( p != null && imageSample == null ) image = image.withSample( null ) ;
         fire( new ModelEvent.ImageChanged( image, imageDoc ) ) ;
         fire( new ModelEvent.ImageSampleChanged( imageSample ) ) ;
     }
 
     /**
-     * The image's pixels were saved to a file (Save image / Save image as):
-     * that file and those pixels become the reference image. The value view
-     * and the sample position are kept; the sample is re-read from the new
-     * pixels. The target is not changed.
+     * The image's pixels were saved to a file (Save image / Save image as,
+     * or a crop applied to the file): that file and those pixels become the
+     * reference image, uncropped (the pixels written were already the
+     * cropped ones). The value view and the sample position are kept; the
+     * sample is re-read from the new pixels. The target is not changed.
      */
     public void replaceImage( ImageDocument doc ) {
         if( image == null || doc.source() == null ) return ;
-        image = image.withPath( doc.source() ) ;
+        image = image.withPath( doc.source() ).withCrop( null ) ;
         imageLoaded( doc ) ;
     }
 
@@ -685,6 +700,7 @@ public class StudioModel {
         if( image == null ) return ;
         image       = null ;
         imageDoc    = null ;
+        imageFull   = null ;
         imageSample = null ;
         fire( new ModelEvent.ImageChanged( null, null ) ) ;
         fire( new ModelEvent.ImageSampleChanged( null ) ) ;
@@ -693,6 +709,51 @@ public class StudioModel {
     public void setValueView( boolean on ) {
         if( image == null || image.valueView() == on ) return ;
         image = image.withValueView( on ) ;
+        fire( new ModelEvent.ImageChanged( image, imageDoc ) ) ;
+    }
+
+    /**
+     * Crops the image to this rectangle of the file's pixels, or uncrops it
+     * (null, or the whole image). Logical: the file is unchanged. Needs the
+     * pixels loaded. The sample stays on the same pixel of the file if that
+     * is still inside, and is cleared otherwise.
+     */
+    public void setImageCrop( ImageState.Crop crop ) {
+        if( image == null || imageFull == null ) return ;
+        if( crop != null && crop.isWhole( imageFull.width(), imageFull.height() ) ) crop = null ;
+        if( java.util.Objects.equals( image.crop(), crop ) ) return ;
+        if( crop != null && !crop.fits( imageFull.width(), imageFull.height() ) )
+            throw new IllegalArgumentException( "crop outside the image: " + crop ) ;
+
+        ImageState.Crop was = image.crop() ;
+        int dx = ( was == null ? 0 : was.x() ) - ( crop == null ? 0 : crop.x() ) ;
+        int dy = ( was == null ? 0 : was.y() ) - ( crop == null ? 0 : crop.y() ) ;
+        image    = image.withCrop( crop ) ;
+        imageDoc = crop == null ? imageFull : imageFull.cropped( crop.x(), crop.y(), crop.width(), crop.height() ) ;
+        ImageState.Pixel p = image.sample() ;
+        if( p != null ) {
+            ImageState.Pixel moved = new ImageState.Pixel( p.x() + dx, p.y() + dy ) ;
+            image = image.withSample( imageDoc.contains( moved.x(), moved.y() ) ? moved : null ) ;
+        }
+        p = image.sample() ;
+        imageSample = p == null ? null : readSample( p.x(), p.y() ) ;
+        fire( new ModelEvent.ImageChanged( image, imageDoc ) ) ;
+        fire( new ModelEvent.ImageSampleChanged( imageSample ) ) ;
+    }
+
+    /**
+     * Shows the image as line art with this much detail
+     * ({@link com.sandy.scratchpad.colorstudio.image.filter.LineSketch#MIN_DETAIL}–{@link
+     * com.sandy.scratchpad.colorstudio.image.filter.LineSketch#MAX_DETAIL}), or not (0).
+     * A view: the eyedropper still reads the image's colours.
+     */
+    public void setLineSketch( int detail ) {
+        if( detail != 0 && ( detail < com.sandy.scratchpad.colorstudio.image.filter.LineSketch.MIN_DETAIL
+                             || detail > com.sandy.scratchpad.colorstudio.image.filter.LineSketch.MAX_DETAIL ) ) {
+            throw new IllegalArgumentException( "detail: " + detail ) ;
+        }
+        if( image == null || image.lineSketch() == detail ) return ;
+        image = image.withLineSketch( detail ) ;
         fire( new ModelEvent.ImageChanged( image, imageDoc ) ) ;
     }
 

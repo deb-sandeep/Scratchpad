@@ -173,4 +173,36 @@ public class AutosaveTest {
         assertEquals( 1, model.getOpenPalettes().size() ) ;
         assertEquals( "blues", model.getPaletteName() ) ;
     }
+
+    @Test
+    public void saveOnExitIsOffByDefaultAndRemembered() {
+        Autosave a = new Autosave( doc, prefs ) ;
+        assertFalse( a.isSaveOnExit() ) ;
+        a.setSaveOnExit( true ) ;
+        assertTrue( new Autosave( doc, prefs ).isSaveOnExit() ) ;
+    }
+
+    @Test
+    public void saveOnExitSavesANamedSessionWithoutAsking() throws Exception {
+        File f = openNamedSession() ;
+        Autosave a = new Autosave( doc, prefs ) ;
+        model.setTarget( Target.ofHex( "#617A4C" ) ) ;
+        assertFalse( "off: nothing saved, the usual question follows", a.saveOnExit() ) ;
+        assertTrue( doc.isDirty() ) ;
+
+        a.setSaveOnExit( true ) ;
+        assertTrue( a.saveOnExit() ) ;
+        assertFalse( doc.isDirty() ) ;
+        assertEquals( "#617A4C", SessionFile.read( f ).target().hex() ) ;
+        assertTrue( "nothing to save is fine too", a.saveOnExit() ) ;
+    }
+
+    @Test
+    public void saveOnExitLeavesAnUntitledSessionToTheUsualQuestion() {
+        Autosave a = new Autosave( doc, prefs ) ;
+        a.setSaveOnExit( true ) ;
+        model.setTarget( Target.ofHex( "#617A4C" ) ) ;
+        assertFalse( a.saveOnExit() ) ;
+        assertTrue( doc.isDirty() ) ;
+    }
 }

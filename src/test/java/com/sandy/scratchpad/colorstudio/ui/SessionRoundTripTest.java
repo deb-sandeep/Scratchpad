@@ -229,4 +229,36 @@ public class SessionRoundTripTest {
         a.openImage( new File( root, "other.png" ) ) ;   // another image keeps the grid showing
         assertTrue( a.getImageState().get().grid() ) ;
     }
+
+    @Test
+    public void theCropIsPartOfTheSession() throws Exception {
+        StudioModel a = newModel() ;
+        File photo = new File( root, "crop.png" ) ;
+        a.restoreImage( new com.sandy.scratchpad.colorstudio.model.ImageState(
+                photo, false, 0, false, new com.sandy.scratchpad.colorstudio.model.ImageState.Crop( 3, 4, 50, 60 ), null ) ) ;
+        SessionFile.Session s = SessionDocument.capture( a ) ;
+        assertEquals( new SessionFile.CropData( 3, 4, 50, 60 ), s.image().crop() ) ;
+
+        StudioModel b = newModel() ;
+        SessionDocument.restore( b, SessionFile.read( write( s ) ) ) ;
+        assertEquals( a.getImageState(), b.getImageState() ) ;
+    }
+
+    @Test
+    public void theLineSketchIsPartOfTheSession() throws Exception {
+        StudioModel a = newModel() ;
+        a.openImage( new File( root, "sketch.png" ) ) ;
+        a.setLineSketch( 3 ) ;
+        SessionFile.Session s = SessionDocument.capture( a ) ;
+        assertEquals( Integer.valueOf( 3 ), s.image().lineSketch() ) ;
+
+        StudioModel b = newModel() ;
+        SessionDocument.restore( b, SessionFile.read( write( s ) ) ) ;
+        assertEquals( 3, b.getImageState().get().lineSketch() ) ;
+
+        a.setLineSketch( 0 ) ;   // off: an unsaved change, written as absent
+        SessionFile.Session off = SessionDocument.capture( a ) ;
+        assertFalse( s.withoutPresentation().equals( off.withoutPresentation() ) ) ;
+        assertNull( off.image().lineSketch() ) ;
+    }
 }

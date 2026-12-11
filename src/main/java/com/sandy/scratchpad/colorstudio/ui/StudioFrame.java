@@ -106,6 +106,7 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
     private final java.util.prefs.Preferences prefs = java.util.prefs.Preferences.userNodeForPackage( StudioFrame.class ) ;
     private final StudioModel     model ;
     private       StudioToolBar   toolBar ;
+    private       Autosave        autosave ;
     private final ThemeManager    themes ;
     private       ImagePanel      imagePanel ;
 
@@ -144,7 +145,7 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
         StatusBar status = new StatusBar( model ) ;
         content.add( status, BorderLayout.SOUTH ) ;
 
-        Autosave autosave = new Autosave( sessionDoc ) ;
+        autosave = new Autosave( sessionDoc ) ;
         autosave.addStatusListener( status::showMessage ) ;
         imagePanel.addStatusListener( status::showMessage ) ;
         setJMenuBar( new StudioMenuBar( actions, imagePanel.buildMenu(), autosave.buildMenu( this ) ) ) ;
@@ -308,7 +309,10 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
     /** Closes the app, first offering to save unsaved session and palette changes. */
     @Override
     public void requestExit() {
-        if( !sessionDoc.confirmDiscard() ) return ;   // saving the session may save the palette too
+        // Save on exit saves the session and its named palettes without asking; whatever it
+        // couldn't save (no file yet, or an error) still gets the usual question
+        boolean saved = autosave != null && autosave.saveOnExit() ;
+        if( !saved && !sessionDoc.confirmDiscard() ) return ;   // saving the session may save the palette too
         if( !paletteDoc.confirmDiscardAll() ) return ;
         rememberLayout() ;
         dispose() ;
