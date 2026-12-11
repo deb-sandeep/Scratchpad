@@ -2,6 +2,7 @@ package com.sandy.scratchpad.colorstudio.model;
 
 import com.sandy.scratchpad.colorstudio.colorwheel.RgbColor ;
 import com.sandy.scratchpad.colorstudio.image.ImageDocument ;
+import com.sandy.scratchpad.colorstudio.image.filter.ValueStudy ;
 import com.sandy.scratchpad.colorstudio.colorwheel.WheelPoint ;
 import com.sandy.scratchpad.colorstudio.colorwheel.palette.PaletteColor ;
 import com.sandy.scratchpad.colorstudio.colorwheel.palette.PaletteManager ;
@@ -13,6 +14,7 @@ import com.sandy.scratchpad.colorstudio.core.mixing.MixingModel ;
 import com.sandy.scratchpad.colorstudio.core.mixing.MixingModels ;
 import com.sandy.scratchpad.colorstudio.core.mixing.OkLab ;
 import com.sandy.scratchpad.colorstudio.core.mixing.OptimalMixSearch ;
+import com.sandy.scratchpad.colorstudio.core.mixing.PaletteOptimiser ;
 import com.sandy.scratchpad.colorstudio.core.mixing.ResolvedColor ;
 import com.sandy.scratchpad.colorstudio.core.palette.ColorRef ;
 import com.sandy.scratchpad.colorstudio.core.palette.CustomPalette ;
@@ -56,7 +58,6 @@ import java.util.function.UnaryOperator ;
 public class StudioModel {
 
     private final List<ModelListener> listeners = new CopyOnWriteArrayList<>() ;
-    private final CommandStack        commands  = new CommandStack( this::fire ) ;
 
     private PaletteManager supply   = new PaletteManager( List.of() ) ;
     private String         selected = null ;
@@ -64,10 +65,10 @@ public class StudioModel {
     private Set<String>    matching = Set.of() ;
     private ViewSettings   view     = ViewSettings.DEFAULT ;
 
-    private CustomPalette  palette      = CustomPalette.EMPTY ;
-    private CustomPalette  savedPalette = CustomPalette.EMPTY ;
-    private String         paletteName  = UNTITLED ;
-    private File           paletteFile  = null ;
+    /** The open palettes (tabs), in order; never empty. Each keeps its own undo history. */
+    private final List<OpenPalette> open = new ArrayList<>( List.of( new OpenPalette() ) ) ;
+    private int            active       = 0 ;
+    private CustomPalette  palette      = CustomPalette.EMPTY ;   // the active palette's value
     private Gamut          gamut        = Gamut.EMPTY ;
     private ColorResolver  resolver     = newResolver( CustomPalette.EMPTY ) ;
 
@@ -104,7 +105,7 @@ public class StudioModel {
     // ---------------- Commands ----------------
 
     public CommandStack getCommands() {
-        return commands ;
+        return commands() ;
     }
 
     // ---------------- Supply ----------------
@@ -204,16 +205,16 @@ public class StudioModel {
     // ---------------- Custom palette ----------------
 
     public CustomPalette getPalette()     { return palette ;     }
-    public String        getPaletteName() { return paletteName ; }
+    public String        getPaletteName() { return cur().name ; }
 
     /** The file the palette was opened from or last saved to; null if never saved. */
     public File getPaletteFile() {
-        return paletteFile ;
+        return cur().file ;
     }
 
     /** True if the palette differs from what was last opened or saved. */
     public boolean isPaletteDirty() {
-        return !palette.equals( savedPalette ) ;
+        return cur().dirty() ;
     }
 
     public boolean isInPalette( String colorId ) {
@@ -240,6 +241,11 @@ public class StudioModel {
         editPalette( "Remove " + displayName( ref ), p -> p.withRemoved( ref ) ) ;
     }
 
+    /** Undoable: empties the palette (members and mixes), keeping its name and file. Does nothing if it is empty. */
+    public void clearPalette() {
+        editPalette( "Clear palette", p -> CustomPalette.EMPTY ) ;
+    }
+
     /** Undoable: moves a member within the insertion order. */
     public void movePaletteMember( int from, int to ) {
         if( from < 0 || from >= palette.size() ) return ;
@@ -259,6 +265,7 @@ public class StudioModel {
     public void applyPalette( CustomPalette p ) {
         boolean wasDirty = isPaletteDirty() ;
         palette  = p ;
+        cur().value = p ;
         resolver = newResolver( p ) ;
         gamut    = computeGamut( p ) ;
         if( selected != null && describe( selected ).isEmpty() ) setSelection( null ) ;   // e.g. a mix undone away
@@ -275,31 +282,260 @@ public class StudioModel {
      * @param file null for a new, never-saved palette
      */
     public void loadPalette( CustomPalette p, String name, File file ) {
-        savedPalette = p ;
-        paletteName  = ( name == null || name.isBlank() ) ? UNTITLED : name ;
-        paletteFile  = file ;
+        OpenPalette o = cur() ;
+        o.saved = p ;
+        o.name  = ( name == null || name.isBlank() ) ? UNTITLED : name ;
+        o.file  = file ;
         applyPalette( p ) ;
-        commands.clear() ;
+        o.commands.clear() ;
         fireDocument() ;
     }
 
     /** Records that the current palette was written to this file under this name. */
     public void paletteSaved( String name, File file ) {
-        savedPalette = palette ;
-        paletteName  = name ;
-        paletteFile  = file ;
+        paletteSaved( active, name, file ) ;
+    }
+
+    /** Records that open palette {@code index} was written to this file under this name. */
+    public void paletteSaved( int index, String name, File file ) {
+        OpenPalette o = open.get( index ) ;
+        o.saved = o.value ;
+        o.name  = name ;
+        o.file  = file ;
         fireDocument() ;
+    }
+
+    // ---------------- Open palettes (tabs) ----------------
+
+    /**
+     * One open palette as the tabs show it.
+     *
+     * @param file  null if never saved
+     * @param dirty true if it differs from what was last opened or saved
+     */
+    public record OpenPaletteInfo( CustomPalette palette, String name, File file, boolean dirty ) {}
+
+    /** A palette to open, as read from a file. @param file null for a new one */
+    public record PaletteContent( CustomPalette palette, String name, File file ) {}
+
+    /** Every open palette, in tab order. There is always at least one. */
+    public List<OpenPaletteInfo> getOpenPalettes() {
+        List<OpenPaletteInfo> out = new ArrayList<>() ;
+        for( OpenPalette o : open ) out.add( o.info() ) ;
+        return out ;
+    }
+
+    public OpenPaletteInfo getOpenPalette( int index ) {
+        return open.get( index ).info() ;
+    }
+
+    /** The index of the active palette: the one every palette command and view uses. */
+    public int getActivePaletteIndex() {
+        return active ;
+    }
+
+    /** The open palette read from this file, or −1. */
+    public int findOpenPalette( File file ) {
+        if( file == null ) return -1 ;
+        for( int i = 0; i < open.size(); i++ ) {
+            File f = open.get( i ).file ;
+            if( f != null && f.getAbsoluteFile().equals( file.getAbsoluteFile() ) ) return i ;
+        }
+        return -1 ;
+    }
+
+    /**
+     * Makes another open palette the active one. Its colours, gamut, mixes
+     * and undo history take over everywhere. Mixes belong to their palette,
+     * so references to the previous palette's mixes are dropped from the
+     * mixing pane and the search results; paints stay.
+     */
+    public void activatePalette( int index ) {
+        if( index < 0 || index >= open.size() || index == active ) return ;
+        active = index ;
+        showActivePalette() ;
+    }
+
+    /**
+     * Opens a palette in a new tab and makes it active. An untouched,
+     * empty "Untitled" tab is reused instead of left behind. It counts as
+     * saved and starts with no undo history.
+     *
+     * @return its index
+     */
+    public int openPalette( CustomPalette p, String name, File file ) {
+        OpenPalette c = cur() ;
+        boolean reuse = c.file == null && c.value.equals( CustomPalette.EMPTY ) && !c.dirty() && !c.commands.canUndo() ;
+        if( !reuse ) {
+            open.add( new OpenPalette() ) ;
+            active = open.size() - 1 ;
+            showActivePalette() ;
+        }
+        loadPalette( p, name, file ) ;
+        return active ;
+    }
+
+    /**
+     * Closes an open palette (ask about unsaved changes first). Closing the
+     * last one leaves a new, empty one. If it was active, its neighbour
+     * becomes active.
+     */
+    public void closePalette( int index ) {
+        if( index < 0 || index >= open.size() ) return ;
+        if( open.size() == 1 ) {
+            open.set( 0, new OpenPalette() ) ;
+            active = 0 ;
+            showActivePalette() ;
+            return ;
+        }
+        boolean wasActive = index == active ;
+        open.remove( index ) ;
+        if( index < active ) active-- ;
+        else if( wasActive ) active = Math.min( index, open.size() - 1 ) ;
+        if( wasActive ) showActivePalette() ;
+        else fireDocument() ;
+    }
+
+    /**
+     * Replaces every open palette (e.g. from a session): each counts as
+     * saved, with no undo history. An empty list leaves one new, empty one.
+     */
+    public void replaceOpenPalettes( List<PaletteContent> palettes, int activeIndex ) {
+        open.clear() ;
+        for( PaletteContent c : palettes ) {
+            OpenPalette o = new OpenPalette() ;
+            o.value = o.saved = c.palette() ;
+            o.name  = c.name() == null || c.name().isBlank() ? UNTITLED : c.name() ;
+            o.file  = c.file() ;
+            open.add( o ) ;
+        }
+        if( open.isEmpty() ) open.add( new OpenPalette() ) ;
+        active = Math.max( 0, Math.min( activeIndex, open.size() - 1 ) ) ;
+        showActivePalette() ;
+    }
+
+    /** After the active palette changed to another one: show it everywhere. */
+    private void showActivePalette() {
+        dropMixReferences() ;
+        CustomPalette p = cur().value ;
+        palette  = p ;
+        resolver = newResolver( p ) ;
+        gamut    = computeGamut( p ) ;
+        if( selected != null && ( ColorRef.of( selected ) instanceof ColorRef.MixRef || describe( selected ).isEmpty() ) ) {
+            setSelection( null ) ;
+        }
+        fire( new ModelEvent.PaletteChanged( p ) ) ;
+        fireDocument() ;
+        fire( commands().currentState() ) ;
+        refreshLiveMix() ;
+        fireSearch() ;
+    }
+
+    /** Takes out references to the (previous) palette's mixes: their ids mean other mixes in another palette. */
+    private void dropMixReferences() {
+        MixingState kept = mixing.editing( null ) ;
+        for( Ingredient i : mixing.ingredients() ) {
+            if( i.ref() instanceof ColorRef.MixRef ) kept = kept.withRemoved( i.ref() ) ;
+        }
+        mixing = kept ;
+        searchResults = searchResults.stream().filter( r -> !usesMix( r.recipe() ) ).toList() ;
+        if( beforeSearch != null && usesMix( beforeSearch.ingredients() ) ) beforeSearch = null ;
+        if( lastFilled   != null && usesMix( lastFilled.ingredients() ) )   lastFilled   = null ;
+    }
+
+    private static boolean usesMix( List<Ingredient> recipe ) {
+        for( Ingredient i : recipe ) if( i.ref() instanceof ColorRef.MixRef ) return true ;
+        return false ;
+    }
+
+    private OpenPalette cur() {
+        return open.get( active ) ;
+    }
+
+    private CommandStack commands() {
+        return cur().commands ;
+    }
+
+    /** One open palette: its value, the value last saved, its name and file, and its undo history. */
+    private final class OpenPalette {
+        CustomPalette value = CustomPalette.EMPTY ;
+        CustomPalette saved = CustomPalette.EMPTY ;
+        String        name  = UNTITLED ;
+        File          file  = null ;
+        final CommandStack commands = new CommandStack( StudioModel.this::fire ) ;
+
+        boolean dirty() {
+            return !value.equals( saved ) ;
+        }
+
+        OpenPaletteInfo info() {
+            return new OpenPaletteInfo( value, name, file, dirty() ) ;
+        }
+    }
+
+    /**
+     * Undoable, one step: adds these colours at the end of the palette, in
+     * order, skipping members already there. Does nothing if all are members.
+     */
+    public void addAllToPalette( List<ColorRef> refs, String commandName ) {
+        editPalette( commandName, p -> {
+            for( ColorRef r : refs ) p = p.withAdded( r ) ;
+            return p ;
+        } ) ;
+    }
+
+    /**
+     * Opens a new, unsaved palette (in a new tab) with this name holding
+     * these colours. Adding the colours is one undo step, so the palette
+     * counts as unsaved.
+     */
+    public void startNewPalette( String name, List<ColorRef> refs, String commandName ) {
+        openPalette( CustomPalette.EMPTY, name, null ) ;
+        addAllToPalette( refs, commandName ) ;
+    }
+
+    /** Makes open palette {@code index} active, then adds these colours to it as one undo step. */
+    public void addAllToPalette( int index, List<ColorRef> refs, String commandName ) {
+        activatePalette( index ) ;
+        addAllToPalette( refs, commandName ) ;
+    }
+
+    /** Every supply paint, as a candidate for the palette optimiser (marked in-palette if it is). */
+    public List<OptimalMixSearch.Candidate> supplyCandidates() {
+        List<OptimalMixSearch.Candidate> pool = new ArrayList<>() ;
+        for( PaletteColor p : supply.getAll() ) {
+            ColorRef ref = ColorRef.of( p.getName() ) ;
+            resolve( ref ).ifPresent( c -> pool.add( new OptimalMixSearch.Candidate( ref, c, palette.contains( ref ) ) ) ) ;
+        }
+        return pool ;
+    }
+
+    /** The palette's paints (not its mixes), as starting colours for the palette optimiser. */
+    public List<OptimalMixSearch.Candidate> palettePaintCandidates() {
+        List<OptimalMixSearch.Candidate> out = new ArrayList<>() ;
+        for( ColorRef ref : palette.members() ) {
+            if( ref instanceof ColorRef.PaintRef ) {
+                resolve( ref ).ifPresent( c -> out.add( new OptimalMixSearch.Candidate( ref, c, true ) ) ) ;
+            }
+        }
+        return out ;
+    }
+
+    /** A palette optimiser with the mixing pane's model and the search's recipe settings (up to 3 colours, water). */
+    public PaletteOptimiser newPaletteOptimiser() {
+        return new PaletteOptimiser( getMixingModel(), searchSettings.withMaxColours( 3 ).toSearch() ) ;
     }
 
     private void editPalette( String commandName, UnaryOperator<CustomPalette> edit ) {
         CustomPalette after = edit.apply( palette ) ;
         if( !after.equals( palette ) ) {
-            commands.execute( new PaletteEditCommand( this, commandName, palette, after ) ) ;
+            commands().execute( new PaletteEditCommand( this, commandName, palette, after ) ) ;
         }
     }
 
     private void fireDocument() {
-        fire( new ModelEvent.PaletteDocumentChanged( paletteName, paletteFile, isPaletteDirty() ) ) ;
+        fire( new ModelEvent.PaletteDocumentChanged( cur().name, cur().file, isPaletteDirty() ) ) ;
+        fire( new ModelEvent.OpenPalettesChanged( open.size(), active ) ) ;
     }
 
     private Gamut computeGamut( CustomPalette p ) {
@@ -358,6 +594,23 @@ public class StudioModel {
         return true ;
     }
 
+    /**
+     * Takes a colour out of the pane, all its parts. Like the well's ×, this
+     * is tuning the mix, not a new case: the target stays.
+     *
+     * @return false if it wasn't in the pane
+     */
+    public boolean removeFromMix( ColorRef ref ) {
+        if( mixing.indexOf( ref ) < 0 ) return false ;
+        setMixing( mixing.withRemoved( ref ) ) ;
+        return true ;
+    }
+
+    /** True if the colour is in one of the pane's wells. */
+    public boolean isInMix( String id ) {
+        return id != null && mixing.indexOf( ColorRef.of( id ) ) >= 0 ;
+    }
+
     /** Empties the wells. Starts a new case, so the target goes too. */
     public void clearMixing() {
         startNewCase() ;
@@ -389,7 +642,8 @@ public class StudioModel {
      * arrive later through {@link #imageLoaded}: the UI loads them.
      */
     public void openImage( File file ) {
-        restoreImage( new ImageState( file, image != null && image.valueView(), null ) ) ;
+        restoreImage( image != null ? new ImageState( file, image.valueView(), image.valueStudy(), null )
+                                    : new ImageState( file, false, null ) ) ;
     }
 
     /** Puts back an image state as it was (e.g. from a session); the pixels load afterwards. */
@@ -409,10 +663,22 @@ public class StudioModel {
         }
         imageDoc = doc ;
         ImageState.Pixel p = image.sample() ;
-        imageSample = p != null && doc.contains( p.x(), p.y() ) ? new ImageSample( p.x(), p.y(), doc.sample( p.x(), p.y() ) ) : null ;
+        imageSample = p != null && doc.contains( p.x(), p.y() ) ? readSample( p.x(), p.y() ) : null ;
         if( p != null && imageSample == null ) image = image.withSample( null ) ;
         fire( new ModelEvent.ImageChanged( image, imageDoc ) ) ;
         fire( new ModelEvent.ImageSampleChanged( imageSample ) ) ;
+    }
+
+    /**
+     * The image's pixels were saved to a file (Save image / Save image as):
+     * that file and those pixels become the reference image. The value view
+     * and the sample position are kept; the sample is re-read from the new
+     * pixels. The target is not changed.
+     */
+    public void replaceImage( ImageDocument doc ) {
+        if( image == null || doc.source() == null ) return ;
+        image = image.withPath( doc.source() ) ;
+        imageLoaded( doc ) ;
     }
 
     public void clearImage() {
@@ -430,13 +696,40 @@ public class StudioModel {
         fire( new ModelEvent.ImageChanged( image, imageDoc ) ) ;
     }
 
+    /**
+     * Turns the value study on with this many values (2–9), or off (0). While
+     * it is on, the eyedropper reads the median colour of the value group
+     * under it, so the sample is read again. The target doesn't change.
+     */
+    public void setValueStudy( int levels ) {
+        if( levels != 0 && ( levels < 2 || levels > 9 ) ) throw new IllegalArgumentException( "levels: " + levels ) ;
+        if( image == null || image.valueStudy() == levels ) return ;
+        image = image.withValueStudy( levels ) ;
+        fire( new ModelEvent.ImageChanged( image, imageDoc ) ) ;
+        if( imageSample != null && imageDoc != null ) {
+            imageSample = readSample( imageSample.x(), imageSample.y() ) ;
+            fire( new ModelEvent.ImageSampleChanged( imageSample ) ) ;
+        }
+    }
+
+    /** The colour at a pixel: its value group's median while the study is on, else the 5×5 average. */
+    private ImageSample readSample( int x, int y ) {
+        if( !image.studyOn() ) return new ImageSample( x, y, imageDoc.sample( x, y ) ) ;
+        ValueStudy s = imageDoc.studyFor( image.valueStudy() ) ;
+        int i = s.groupIndexAt( x, y ) ;
+        int rgb = s.groups().get( i ).rgb() ;
+        int n = s.groups().size() ;
+        String name = ValueStudy.groupNames( n ).get( i ) + ( n > 5 ? "" : " (" + ( i + 1 ) + " of " + n + ")" ) ;
+        return new ImageSample( x, y, new RgbColor( ( rgb >> 16 ) & 0xFF, ( rgb >> 8 ) & 0xFF, rgb & 0xFF ), name ) ;
+    }
+
     /** Samples the image at (x, y), clamped to the image. Needs the pixels loaded. */
     public void sampleImage( int x, int y ) {
         if( imageDoc == null ) return ;
         int cx = Math.max( 0, Math.min( imageDoc.width()  - 1, x ) ) ;
         int cy = Math.max( 0, Math.min( imageDoc.height() - 1, y ) ) ;
         if( imageSample != null && imageSample.x() == cx && imageSample.y() == cy ) return ;
-        imageSample = new ImageSample( cx, cy, imageDoc.sample( cx, cy ) ) ;
+        imageSample = readSample( cx, cy ) ;
         image = image.withSample( new ImageState.Pixel( cx, cy ) ) ;
         fire( new ModelEvent.ImageSampleChanged( imageSample ) ) ;
     }
@@ -444,7 +737,7 @@ public class StudioModel {
     /** Makes the current sample the target (which starts a search). */
     public boolean matchSample() {
         if( imageSample == null ) return false ;
-        setTarget( Target.ofImage( imageSample.rgb(), imageSample.x(), imageSample.y() ) ) ;
+        setTarget( Target.ofImage( imageSample.rgb(), imageSample.x(), imageSample.y(), imageSample.valueGroup() ) ) ;
         return true ;
     }
 
@@ -624,7 +917,7 @@ public class StudioModel {
             && before.strength() == after.get().strength() && before.modelId().equals( after.get().modelId() ) ) {
             name = "Rename mix " + before.name() + " to " + after.get().name() ;
         }
-        commands.execute( new PaletteEditCommand( this, name, palette, palette.withMixReplaced( after.get() ) ) ) ;
+        commands().execute( new PaletteEditCommand( this, name, palette, palette.withMixReplaced( after.get() ) ) ) ;
         return true ;
     }
 
@@ -651,7 +944,7 @@ public class StudioModel {
         Optional<Mix> m = palette.mix( mixId ) ;
         if( m.isEmpty() || newName == null || newName.isBlank() || newName.trim().equals( m.get().name() ) ) return ;
         Mix renamed = new Mix( m.get().id(), newName.trim(), m.get().modelId(), m.get().recipe(), m.get().strength() ) ;
-        commands.execute( new PaletteEditCommand( this, "Rename mix " + m.get().name() + " to " + renamed.name(),
+        commands().execute( new PaletteEditCommand( this, "Rename mix " + m.get().name() + " to " + renamed.name(),
                                                   palette, palette.withMixReplaced( renamed ) ) ) ;
         if( mixId.equals( mixing.editingMixId() ) ) setMixing( mixing.withName( renamed.name() ) ) ;
     }
@@ -685,7 +978,7 @@ public class StudioModel {
         int  sources = liveMixMissingSources().size() ;
         Mix  mix     = new Mix( palette.nextMixId(), uniqueMixName( liveMixName() ), mixing.modelId(), mixing.ingredients(), mixing.strength() ) ;
         String name  = "Add mix " + mix.name() + ( sources > 0 ? " (+" + sources + ( sources == 1 ? " source)" : " sources)" ) : "" ) ;
-        commands.execute( new PaletteEditCommand( this, name, palette, palette.withMix( mix ) ) ) ;
+        commands().execute( new PaletteEditCommand( this, name, palette, palette.withMix( mix ) ) ) ;
         setMixing( mixing.withName( hasAutoName( mix ) ? "" : mix.name() ).editing( mix.id() ) ) ;   // the pane now edits what it saved
         setSelection( mix.id() ) ;
         return mix.id() ;

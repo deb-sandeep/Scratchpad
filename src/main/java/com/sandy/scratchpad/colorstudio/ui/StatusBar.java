@@ -21,6 +21,7 @@ public class StatusBar extends JPanel {
     private final JLabel palette  = small() ;
     private final JLabel mixes    = small() ;
     private final JLabel selected = small() ;
+    private final JLabel message  = small() ;
 
     public StatusBar( StudioModel model ) {
         super( new BorderLayout() ) ;
@@ -33,6 +34,7 @@ public class StatusBar extends JPanel {
 
         JPanel right = new JPanel( new FlowLayout( FlowLayout.RIGHT, 14, 3 ) ) ;
         right.setOpaque( false ) ;
+        right.add( message ) ;
         right.add( selected ) ;
 
         add( left,  BorderLayout.WEST ) ;
@@ -65,6 +67,11 @@ public class StatusBar extends JPanel {
     private void showSelected( StudioModel model ) {
         String id = model.getSelection() ;
         selected.setText( "Selected: " + model.describe( id ).map( c -> c.name() + ( c.isMix() ? " (mix)" : "" ) ).orElse( "—" ) ) ;
+    }
+
+    /** A passing note on the right (e.g. "Autosaved study at 14:32:05"); it stays until the next one. */
+    public void showMessage( String text ) {
+        message.setText( text == null ? "" : text ) ;
     }
 
     private void showSupply( int count ) {

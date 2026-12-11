@@ -55,7 +55,14 @@ public record Target( RgbColor rgb, Placement placement, Source source, String l
 
     /** A colour sampled from the reference image at (x, y). */
     public static Target ofImage( RgbColor rgb, int x, int y ) {
-        return new Target( rgb, WheelMapper.fromRgb( rgb ), Source.IMAGE, "Image sample at " + x + ", " + y ) ;
+        return ofImage( rgb, x, y, null ) ;
+    }
+
+    /** From an image sample; with a value group, the sample is that group's median colour. */
+    public static Target ofImage( RgbColor rgb, int x, int y, String valueGroup ) {
+        String label = valueGroup == null ? "Image sample at " + x + ", " + y
+                                          : "Value study: " + valueGroup + " at " + x + ", " + y ;
+        return new Target( rgb, WheelMapper.fromRgb( rgb ), Source.IMAGE, label ) ;
     }
 
     /** The same r and θ at another lightness. */

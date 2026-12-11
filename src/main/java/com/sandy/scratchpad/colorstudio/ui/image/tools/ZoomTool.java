@@ -9,7 +9,7 @@ import java.awt.event.MouseEvent ;
 public class ZoomTool implements CanvasTool {
 
     @Override public String name()    { return "Zoom" ; }
-    @Override public String tooltip() { return "Zoom: click to zoom in on a point, ⌥ / Alt-click to zoom out" ; }
+    @Override public String tooltip() { return "Zoom: click to zoom in on a point, ⌥ / Alt-click to zoom out; Shift-drag pans" ; }
     @Override public Cursor cursor()  { return Cursor.getPredefinedCursor( Cursor.CROSSHAIR_CURSOR ) ; }
 
     @Override

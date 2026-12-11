@@ -1,6 +1,8 @@
 package com.sandy.scratchpad.colorstudio.image;
 
 import com.sandy.scratchpad.colorstudio.colorwheel.RgbColor ;
+import com.sandy.scratchpad.colorstudio.image.analysis.ColourClusters ;
+import com.sandy.scratchpad.colorstudio.image.filter.ValueStudy ;
 import com.sandy.scratchpad.colorstudio.image.filter.ValueView ;
 import com.sandy.scratchpad.colorstudio.image.sampling.Sampler ;
 
@@ -10,13 +12,17 @@ import java.awt.Graphics2D ;
 import java.awt.image.BufferedImage ;
 import java.io.File ;
 import java.io.IOException ;
+import java.nio.file.Files ;
+import java.nio.file.StandardCopyOption ;
+import java.util.List ;
+import java.util.Locale ;
 import java.util.Objects ;
 import java.util.Optional ;
 import java.util.function.BooleanSupplier ;
 
 /**
  * A reference image: where it came from and its pixels, plus renders made
- * from it (so far the value view). The way into the image subsystem for the
+ * from it (the value view and the last value study). The way into the image subsystem for the
  * rest of the app.
  *
  * The pixels are never changed: operations (M8) will be renders on top.
@@ -27,6 +33,10 @@ public final class ImageDocument {
     private final File          source ;
     private final BufferedImage original ;   // TYPE_INT_RGB; treat as read-only
     private volatile BufferedImage value ;   // the value view, made on first use
+    private volatile byte[]        bins ;    // lightness bin of each pixel, for value studies
+    private volatile ValueStudy    study ;   // the last value study made
+    private volatile List<ColourClusters.Cluster> clusters ;   // the last clusters made, and their k
+    private volatile int           clustersK ;
 
     private ImageDocument( File source, BufferedImage original ) {
         this.source   = source ;
@@ -88,6 +98,62 @@ public final class ImageDocument {
         return Optional.ofNullable( value ) ;
     }
 
+    /**
+     * A value study in this many groups, in colour or in greys. The first
+     * study takes a moment on a large image (every pixel's lightness is
+     * worked out); after that, other group counts are quick. Only the last
+     * study is kept.
+     *
+     * @return the study, or empty if cancelled
+     */
+    public synchronized Optional<ValueStudy> valueStudy( int levels, boolean grey, BooleanSupplier cancelled ) {
+        ValueStudy s = study ;
+        if( s != null && s.levels() == levels && s.grey() == grey ) return Optional.of( s ) ;
+        byte[] b = bins ;
+        if( b == null ) {
+            b = ValueStudy.lightnessBins( original, cancelled ) ;
+            if( b == null ) return Optional.empty() ;
+            bins = b ;
+        }
+        s = ValueStudy.of( original, b, levels, grey, cancelled ) ;
+        if( s == null ) return Optional.empty() ;
+        study = s ;
+        return Optional.of( s ) ;
+    }
+
+    /** The value study with these settings if it is the one already made. */
+    public Optional<ValueStudy> valueStudyIfReady( int levels, boolean grey ) {
+        ValueStudy s = study ;
+        return s != null && s.levels() == levels && s.grey() == grey ? Optional.of( s ) : Optional.empty() ;
+    }
+
+    /**
+     * A value study with this many groups, for reading its groups: the one
+     * already made if it has that many (in colour or grey; the groups are the
+     * same either way), else made now, which takes a moment on a large image.
+     */
+    public ValueStudy studyFor( int levels ) {
+        ValueStudy s = study ;
+        if( s != null && s.levels() == levels ) return s ;
+        return valueStudy( levels, s != null && s.grey(), () -> false ).orElseThrow() ;
+    }
+
+    /**
+     * The image's k main colours, largest first (see {@link ColourClusters}).
+     * Only the last set is kept.
+     *
+     * @return the clusters, or empty if cancelled
+     */
+    public Optional<List<ColourClusters.Cluster>> clusters( int k, BooleanSupplier cancelled ) {
+        List<ColourClusters.Cluster> c = clusters ;
+        if( c != null && clustersK == k ) return Optional.of( c ) ;
+        c = ColourClusters.of( original, k, cancelled ) ;
+        if( c == null ) return Optional.empty() ;
+        clustersK = k ;
+        clusters  = c ;
+        return Optional.of( c ) ;
+    }
+
     /** True if (x, y) is a pixel of the image. */
     public boolean contains( int x, int y ) {
         return x >= 0 && y >= 0 && x < width() && y < height() ;
@@ -99,6 +165,41 @@ public final class ImageDocument {
      */
     public RgbColor sample( int x, int y ) {
         return Sampler.average( original, x, y, Sampler.SIZE ) ;
+    }
+
+    // ---------------- Writing ----------------
+
+    /** The file types {@link #write} can make, by extension. */
+    public static final java.util.List<String> WRITABLE = java.util.List.of( "png", "jpg", "jpeg", "bmp", "gif" ) ;
+
+    /** The ImageIO format for a file name's extension, or null if it isn't one {@link #write} makes. */
+    public static String formatFor( File file ) {
+        String n = file.getName() ;
+        int dot = n.lastIndexOf( '.' ) ;
+        if( dot < 0 ) return null ;
+        String ext = n.substring( dot + 1 ).toLowerCase( Locale.ROOT ) ;
+        if( !WRITABLE.contains( ext ) ) return null ;
+        return ext.equals( "jpg" ) ? "jpeg" : ext ;
+    }
+
+    /**
+     * Writes a raster to an image file, its type taken from the extension
+     * (PNG, JPEG, BMP or GIF). Writes a temporary file beside it and moves it
+     * into place, so a failed write never leaves a half-written file and
+     * never damages the file being replaced.
+     */
+    public static void write( BufferedImage img, File file ) throws IOException {
+        String format = formatFor( file ) ;
+        if( format == null ) throw new IOException( "Can't save as " + file.getName() + ": use .png, .jpg, .bmp or .gif" ) ;
+        File target = file.getAbsoluteFile() ;
+        File tmp = File.createTempFile( ".colorstudio-", ".tmp", target.getParentFile() ) ;
+        try {
+            if( !ImageIO.write( toRgb( img ), format, tmp ) ) throw new IOException( "No writer for " + format ) ;
+            Files.move( tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE ) ;
+        }
+        finally {
+            Files.deleteIfExists( tmp.toPath() ) ;
+        }
     }
 
     private static BufferedImage toRgb( BufferedImage img ) {

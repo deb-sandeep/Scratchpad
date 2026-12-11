@@ -188,4 +188,22 @@ public class SessionRoundTripTest {
         SessionDocument.restore( c, SessionDocument.capture( newModel() ) ) ;
         assertTrue( c.getImageState().isEmpty() ) ;
     }
+
+    @Test
+    public void theValueStudyIsPartOfTheSession() throws Exception {
+        StudioModel a = newModel() ;
+        File photo = new File( root, "study.png" ) ;
+        a.restoreImage( new com.sandy.scratchpad.colorstudio.model.ImageState( photo, false, 4, null ) ) ;
+        SessionFile.Session s = SessionDocument.capture( a ) ;
+        assertEquals( Integer.valueOf( 4 ), s.image().valueStudy() ) ;
+
+        StudioModel b = newModel() ;
+        SessionDocument.restore( b, SessionFile.read( write( s ) ) ) ;
+        assertEquals( 4, b.getImageState().get().valueStudy() ) ;
+
+        a.setValueStudy( 0 ) ;   // turning it off is an unsaved change, and is written as absent
+        SessionFile.Session off = SessionDocument.capture( a ) ;
+        assertFalse( s.withoutPresentation().equals( off.withoutPresentation() ) ) ;
+        assertNull( off.image().valueStudy() ) ;
+    }
 }

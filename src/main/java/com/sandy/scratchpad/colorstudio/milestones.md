@@ -26,7 +26,7 @@ when a milestone starts or finishes.
 | M6  | Sessions                               | Done        |
 | M7  | Image I: load, view, sample            | Done        |
 | M8  | Image II: operations pipeline          | Not started |
-| M9  | Image III: clusters and optimisation   | Not started |
+| M9  | Image III: clusters and optimisation   | In progress |
 | M10 | Polish and acceptance                  | Not started |
 
 ---
@@ -444,9 +444,204 @@ Notes:
   rail, the sample readout, the mixing header, the target strip, the result column, the
   inspector and the filter bar's Reset. Labels that change (Undo "…", Update "…", Add to
   palette (+1 source), In palette) keep the tooltip up to date. The same icons appear in the
-  menus. `ui.common.Icons` draws 29 glyphs in a 16 × 16 grid with the theme's button colour,
+  menus. `ui.common.Icons` draws 31 glyphs in a 16 × 16 grid with the theme's button colour,
   greyed when disabled. Not changed: the family pills and the "Why?" disclosure (they are
   filters and a toggle, not actions), the well − / + glyphs and the palette rows' ×.
+
+- **Palette menu and the palette's own toolbar (changed after M7).**
+  - **Palette menu:** New, Open, Save and Save as moved here from File (shortcuts unchanged:
+    ⌘N, ⌘O, ⌘S). Then Add selected / Remove selected, and a new **Clear palette**.
+  - **Clear palette** removes every colour and mix as one undoable step. It keeps the
+    palette's name and file, unlike New palette, so the next save overwrites that file. It is
+    disabled while the palette is empty.
+  - **Toolbar:** the Custom palette panel has its own toolbar under its header with the same
+    commands as icons: New, Open, Save, Save as · Add selected, Remove selected · Clear. The
+    main toolbar no longer has the palette's New / Open / Save buttons.
+  - **Code:** `StudioModel.clearPalette`, the `CLEAR_PALETTE` action, `PaletteListPanel` now
+    takes the actions, and new glyphs `SAVE_AS` (floppy with a pencil) and
+    `REMOVE_FROM_PALETTE`.
+  - **Tests:** one new `PaletteEditingTest` case; 143 tests in total.
+
+- **Autosave (added after M7).**
+  - **Setting:** File → Autosave session: Off (the default), every 30 s, 1 min, 2 min or 5 min,
+    or Custom… for any number of seconds (at least 5). It is an app preference, not part of a
+    session.
+  - **What it saves:** on each tick, the open session, but only if it has a file and unsaved
+    changes (its own, or its palette's). A palette with a file is saved along with it.
+    Layout-only changes (sizes, panels, theme) don't count as changes, as before.
+  - **No dialogs:** an untitled session is left alone. An untitled palette with colours pauses
+    autosave until it has been saved once, because that needs a file chosen. Nothing is saved
+    while a modal dialog is open (e.g. mid Save as).
+  - **Status bar:** shows "Autosaved study at 14:32:05", "Autosave paused: …" or "Autosave
+    failed: …" on the right; there is no error dialog.
+  - **Code:** `ui.Autosave` (timer, preference, menu), `SessionDocument.autosave` and
+    `AutosaveResult`, `PaletteDocument.writeQuietly`, `StatusBar.showMessage`.
+    `SessionDocument` gained a constructor that takes a `Preferences` node, so tests don't touch
+    the app's last-session setting.
+  - **Tests:** `AutosaveTest`; 142 tests in total.
+
+- **Double-click toggles a colour in the mix (changed after M7).**
+  - **Double-click** on a paint or mix on the wheel puts it in the mixing pane. If it is
+    already there, the double-click takes it out: the whole well, all its parts. Like the
+    well's ×, removing is tuning the mix, so the target stays.
+  - **Ctrl-Shift-click** still adds one more part.
+  - **Right-click menu** for a colour in the pane: "Add one more part to mix" and "Remove from
+    mix" in place of "Add to mix". The wheel tooltip says which one a double-click will do.
+  - **Code:** `StudioModel.removeFromMix` and `isInMix`, `ColorMenu.toggleInMix`.
+  - **Tests:** one new `MixingTest` case; 136 tests in total.
+
+- **Eyedropper matches straight away (changed after M7).**
+  - **Pointer:** with Pick active, the pointer is a crosshair drawn white over black with an
+    open centre, so it shows on any photo. The system crosshair is a thin black cross that
+    vanishes on dark areas.
+  - **Click:** samples the colour and makes it the target, so the search starts at once.
+    Clicking another spot matches that spot. To match the same spot again (after the target
+    was set elsewhere), click the marker.
+  - **Match sample removed:** the button under the image and the Image menu item are gone,
+    since a click already does it. `StudioModel.matchSample` stays: the eyedropper uses it.
+  - **Drag:** over the sample marker the pointer turns into a move cursor. Pressing there grabs
+    the marker without it jumping to the pointer; dragging moves it, with the readout
+    following, and it stops at the image's edges. Letting go matches the new spot, so a drag
+    runs one search. A drag that starts elsewhere on the image works the same way; a press
+    beside the image does nothing.
+  - **Search timing:** a new target colour (image sample, wheel pick or ring drag, hex, Set as
+    target) now starts its search at once. Only a lightness-only change (the L slider or slice
+    slider) still waits 350 ms for the slider to settle. This is
+    `MixSearchRunner.lightnessOnly`.
+  - **Code:** `CanvasTool.moved` (for hover cursors), `ImageCanvas.isOnSampleMarker`,
+    `getSample` and `toImageCoords`, and `EyedropperTool`.
+  - **Tests:** `EyedropperToolTest` and `MixSearchRunnerTest`; 135 tests in total.
+
+- **Showing and hiding panels (added after M7).**
+  - **View menu:** a tick item for each panel: Colour space ⌘1, Inspector ⌘2, Image ⌘3,
+    Mixing ⌘4, Custom palette ⌘5. Show all panels is ⇧⌘0. The last visible panel can't be
+    hidden.
+  - **Maximize image:** a button at the right end of the image header, also in the View menu
+    as Maximize image / Restore panels (⇧⌘↩). It hides every other panel so the image fills
+    the window, and its icon turns into Restore, which brings back exactly the panels that
+    were showing. Maximizing shows the image even if it was hidden. Showing any other panel
+    while maximized also restores.
+  - **How it works:** the split panes are rebuilt from the visible panels, so a hidden panel
+    leaves no gap or divider. A column with one panel holds it directly; a column with none
+    is left out. The column sizes the user set are remembered and put back when panels return.
+    A panel that was hidden during a theme switch is refreshed when it comes back.
+  - **Session:** the layout also saves `hiddenPanels` (panel names) and `imageMaximized`. Like
+    the other layout values, they don't mark the session unsaved. Older sessions show every
+    panel.
+  - **Code:** `ui.StudioPanel`, `ui.PanelVisibility` (the rules, no Swing), and
+    `StudioFrame.arrangePanels`, `rememberSizes` and `sizeColumns`. The actions are in
+    `StudioActions` (`showPanels` keeps the ticks, enabled state and Maximize/Restore in step),
+    and the header button comes from `ImagePanel.addMaximizeButton`. Glyphs `MAXIMIZE` and
+    `UNMAXIMIZE` were added.
+  - **Tests:** `PanelVisibilityTest`, plus two `SessionFileTest` cases. 129 tests in total.
+
+- **Secondary toolbars and the Value study (added after M7).**
+  - **Secondary toolbars:** narrow vertical columns to the right of the tool rail, each with a
+    divider on its left, so they take width (spare) rather than height (scarce): the active
+    tool's own toolbar (`CanvasTool.optionsBar()`; none of the current tools has one yet), then
+    the value study's while it is on. The value study's column: "Values", the 2–9 buttons in a
+    two-column grid, then each group's swatch and share, lightest at the top like a value scale.
+  - **Outlining groups:** the study's swatches are toggles, any number on at once. Each chosen
+    group's areas are marked on the image: a one-screen-pixel magenta line round each area
+    (where it meets another group, or the image's edge) and sparse dots inside, every 6 screen
+    pixels on a grid fixed to the image. Each dot is the colour under it moved 35% towards white
+    (on dark colours) or black (on light ones, OKLab L > 0.6), so it contrasts slightly with
+    whatever area it is on. Chosen groups are marked separately, so two that touch keep the
+    line between them, drawn once (one pixel). The study gives a mask labelling each pixel's
+    chosen group (made in the background); the canvas draws line and dots at screen resolution for the part in view,
+    so the line stays thin at any zoom. Not part of the image: Save and Export leave it out. The
+    choice is kept while the same study is redrawn (e.g. Value view toggled) and cleared when the
+    groups change; it isn't saved with the session. Code: `ValueStudy.mask`,
+    `image/filter/RegionOverlay`, `ImageCanvas.setOverlayMask`, `ImagePanel.refreshOutline`.
+    Tests: two `ValueStudyTest` cases.
+  - **Value study** is a view toggle, like Value view, not a tool, so it works with any tool:
+    pick colours with the study showing. It sits on the rail above Value view and in the Image
+    menu. When on, the image is shown in a
+    few value groups, each drawn flat in its **median colour** (per-channel median of the
+    group's pixels, which is the same in sRGB and in linear light). The toolbar picks 2–9
+    values (3 by default: dark, midtone, light) and shows each group's swatch and share of the
+    image; the tooltip gives the hex, L and lightness range. With Value view on,
+    the groups are drawn in greys of the same lightness.
+  - **Eyedropper with the study on:** a click picks the **median colour of the value group**
+    under it (in colour, even with Value view on), not the 5×5 average. The readout says
+    "median of Dark (1 of 3)" and the target is labelled "Value study: Dark (1 of 3) at x, y".
+    Turning the study on or off, or changing the number of values, re-reads the sample (the
+    readout follows) but doesn't change the target.
+  - **Session:** `image.valueStudy` holds the number of values while the study is on (absent
+    when off; older sessions open with it off). Like Value view, it counts as a session
+    change. Opening another image keeps it. The last number used is also an app preference,
+    for turning the study on afresh.
+  - **Grouping:** by OKLab lightness in 256 bins, split into contiguous groups with the least
+    within-group variance (exact multi-level Otsu / Jenks by dynamic programming). The breaks
+    follow the image, so a low-key photo doesn't get an empty light group. An image with fewer
+    distinct values gets fewer groups. 6 MP: about 0.4 s the first time, then about 0.15 s per
+    change, in the background.
+  - **Code:** `image.filter.ValueStudy`, `ImageDocument.valueStudy` / `valueStudyIfReady` (keeps
+    the lightness bins and the last study), `ValueView.grey`, `ui.image.ValueStudyBar`,
+    glyph `VALUE_STUDY`; `ImageState.valueStudy`, `StudioModel.setValueStudy`,
+    `ImageSample.valueGroup`, `ImageDocument.studyFor`.
+
+- **Save, Save as and Export the image (added after M7).**
+  - All three write the **raster being shown**: the image, its value view or the value study
+    (and, later, the M8 operations). In the image header (after Open) and the Image menu.
+  - **Save image** writes over the image's own file, after a warning that it can't be undone.
+    It is disabled while the original pixels are shown, since the file already holds them. A
+    file type that can't be written (e.g. .tif) goes to Save as.
+  - **Save image as…** writes a new file, which becomes the session's image, keeping the zoom,
+    position, value view and sample position (the sample is re-read from the new pixels; the
+    target stays).
+  - **Export image…** writes a copy and changes nothing else.
+  - Files are PNG, JPEG, BMP or GIF by extension (.png is added if none is given). The suggested
+    name says what is in it (`dusk-values3.png`, `dusk-value.png`, `dusk-copy.png`). Writes run
+    in the background through a temporary file, so a failed write leaves the old file whole.
+    The status bar says "Saved …" / "Exported …".
+  - **Code:** `ImageDocument.write` / `formatFor`, `StudioModel.replaceImage`,
+    `ImagePanel.addStatusListener`, glyph `EXPORT`.
+  - **Tests:** `ValueStudyTest` (8), two `ImageDocumentTest` cases, three `ImageSamplingTest`
+    cases, one each in `SessionFileTest` and `SessionRoundTripTest`; 158 tests in total.
+
+- **Several palettes, as tabs (added after M9 started).**
+  - **Tabs:** the Custom palette panel has a tab for each open palette, under its toolbar. • marks
+    unsaved changes; × closes the tab; the tooltip gives the file and colour count. The selected
+    tab is the **active palette**: the list, the wheel, the gamut, the inspector, the mix
+    search's "prefer palette", mixes and every Palette command work on it.
+  - **New palette** (⌘N) opens an empty tab; **Open palette…** (⌘O) opens one or more files,
+    each in its own tab (a file already open just comes forward). An untouched, empty Untitled
+    tab is reused instead of left behind. **Close palette** (⌘W, also on the palette toolbar)
+    closes the active tab, asking Save / Discard / Cancel if it has unsaved changes. Closing the
+    last tab leaves an empty Untitled one. Save as refuses a file that is open in another tab.
+  - **Undo:** each palette keeps its own undo history, and Undo / Redo follow the active tab.
+  - **Switching tabs:** mixes belong to their palette, and mix ids repeat across palettes, so
+    switching drops the previous palette's mixes from the mixing pane (paints stay), stops
+    editing a saved mix, and drops search results and "Mix before search" states that use them.
+    A selected mix is deselected.
+  - **Quitting** asks about each palette with unsaved changes. The window's "modified" mark
+    shows if any is unsaved; the title names the active one.
+  - **Session:** `palettes` lists every open palette with a file, in tab order; `paletteFile`
+    stays and names the active one, so older sessions (and older versions) still work. Opening
+    a session reopens the tabs with the active one in front; if exactly those palettes are open
+    and saved already they are kept, with their undo history. Saving a session first offers
+    to save every unsaved palette; an empty Untitled tab is left out. Autosave saves every
+    unsaved palette that has a file, and pauses while an untitled one has colours.
+  - **Code:** `StudioModel.OpenPalette` (inner: value, saved value, name, file, `CommandStack`),
+    `getOpenPalettes`, `getActivePaletteIndex`, `activatePalette`, `openPalette`,
+    `closePalette`, `replaceOpenPalettes`, `findOpenPalette`, `paletteSaved(index, …)`,
+    `addAllToPalette(index, …)`; event `OpenPalettesChanged`. The single-palette methods
+    (`getPalette`, `getPaletteName`, `getCommands`, …) mean the active palette.
+    `PaletteDocument.open(File)`, `close(index)`, `confirmDiscardAll`, `save(index)`,
+    `writeQuietly(index)`; the `CLOSE_PALETTE` action; `SessionFile.Session.palettes` and
+    `openPalettes()`.
+  - **Tests:** `OpenPalettesTest` (6) and two `AutosaveTest` cases; 176 tests in total.
+
+- **Window layout kept across launches (changed after M9 started).** Layout changes don't
+  make a session unsaved, so a session file only had the layout from its last save, and an
+  untitled session kept none. Now the layout (column and split sizes, hidden panels,
+  maximize, theme, image zoom and position) is also written to the app's preferences on quit
+  and put back at launch, after the last session reopens. The image's zoom and position come
+  back only if the same session file is open again; otherwise the session's own are kept.
+  Opening a session later still applies that session's layout. Code:
+  `StudioFrame.rememberLayout` / `reopenLastSession`, `SessionFile.layoutToJson` /
+  `layoutFromJson`, `Layout.withoutImageView`. Test: one `SessionFileTest` case; 177 in total.
 
 ## M8 — Image II: operations pipeline
 
@@ -463,13 +658,43 @@ back after a session reload. The UI never freezes.
 
 ## M9 — Image III: clusters and optimisation
 
-- [ ] `image.analysis.KMeansOklab` (k = 8) on the visible, cropped pixels inside the selected region → `ImageCluster` (via `WheelMapper`)
+- [x] `image.analysis.ColourClusters`: k-means in OKLab (k 3–16, default 10) on the whole image (cropped / region pixels wait for M8)
 - [ ] Extract clusters; clusters layer on the wheel (hollow diamonds, red ring when outside the gamut); Image clusters checkbox
 - [ ] Coverage line: "N / k image clusters inside the palette gamut", updates live
-- [ ] `image.analysis.PaletteOptimiser` (greedy set cover, weighted by cluster size) + `OptimisePaletteDialog`
+- [x] `core.mixing.PaletteOptimiser` (greedy, weighted by cluster size, scored by best-mix ΔE) + `ui.image.ExtractPaletteDialog`
 
 **Done when:** extracting clusters from a photo puts them on the wheel, the
 coverage figure follows palette edits, and Optimise palette suggests paints.
+
+Notes:
+- **Extract palette… (image header button, Image menu).** Finds the supply paints that best
+  mix the image's main colours. Settings: Paints to suggest (1–12, default 6), Image colours
+  (3–16, default 10), and "Build on the current palette (N paints)", shown when the palette has
+  paints, which keeps them and suggests the ones that complement them. It runs in the
+  background with a progress bar and starts again 0.4 s after a setting changes. The settings
+  are app preferences.
+- **What it shows.** The suggested paints in the order they were picked (most useful first),
+  with the palette's own paints above them when building on it. Each image colour is shown with
+  its share, the best mix from the final paints (swatch, ΔE, recipe with parts and strength;
+  ΔE over 5 in red), and a summary: weighted mean ΔE (and the palette's own figure before).
+- **Using it.** "Add to “name”" adds the new paints to the active palette (the selected tab)
+  as one undo step. "Add to…" (shown when more than one palette is open) lists the other open
+  palettes; the chosen one becomes active and gets the paints. "New palette" opens a new,
+  unsaved tab named "<image> palette" with the paints (the active palette's own ones too when
+  building on it). "Build on" always means the active palette. The status bar confirms each.
+- **Scoring.** A colour's error is the ΔE of the best recipe the paints can make (as in the mix
+  search: up to 3 colours, parts 1–8 / 1–5, water, λn), capped at 25 so an unreachable colour
+  doesn't swamp the rest. Weighted by the colour's share. Greedy: each step adds the paint
+  that lowers the weighted mean most, trying only recipes that use it
+  (`OptimalMixSearch.bestWith`). It stops early when the next paint would gain under 0.15.
+  This scores real mixes instead of gamut set cover, so it also accounts for lightness and
+  for mixes that fall short inside the gamut. Only supply paints are suggested, not palette
+  mixes.
+- **Speed.** 10 colours, 8 paints from the 45-paint supply: about 5 s; clustering 0.2 s. Uses
+  all cores.
+- **Not yet:** the clusters layer on the wheel and the live coverage line.
+- **Tests.** `ColourClustersTest` (4), `PaletteOptimiserTest` (5, including `bestWith`), one
+  `PaletteEditingTest` case; 168 tests in total.
 
 ## M10 — Polish and acceptance
 
@@ -508,6 +733,19 @@ coverage figure follows palette edits, and Optimise palette suggests paints.
 | 2026-12-10 | Action buttons are icon-only; the label (and any description) is the tooltip. Icons are drawn in Java2D (`ui.common.Icons`), so there is no icon library and they follow the theme. Menus show the same icons next to their text. |
 | 2026-12-10 | Image zoom range is 5–800% (fit can go below 25% for large photos). The image's zoom and position are saved with the session layout; its file, value view and sample count as session changes. |
 | 2026-12-10 | The app reopens the last session at launch. Sessions also save the last search's results, the theme and the panel sizes; the theme and panel sizes, like the selection, don't count as unsaved changes. |
+| 2026-12-11 | Palette file commands live in the Palette menu and on the palette panel's own toolbar, not in File or the main toolbar. Clear palette is undoable and keeps the palette's file. |
+| 2026-12-11 | Match sample is gone: an eyedropper click matches; clicking the marker re-matches the same spot. |
+| 2026-12-11 | Autosave is an app preference (off by default). It saves only a named session with unsaved changes (and its palette if that has a file), never asks anything, and reports in the status bar. |
+| 2026-12-11 | Double-click on the wheel toggles a colour in the mixing pane (adds it, or removes its whole well). Ctrl-Shift-click adds a part. Removing keeps the target. |
+| 2026-12-11 | An eyedropper click (or the release of a marker drag) sets the target, and a new target colour is searched at once; only lightness-only changes wait 350 ms. |
+| 2026-12-11 | Any panel can be hidden (View menu); the image can be maximized to fill the window and restored. Panel visibility is saved with the session layout and, like panel sizes, isn't an unsaved change. |
+| 2026-12-11 | Image tools can have a secondary toolbar under the image header. Value study is a view toggle (like Value view), usable with any tool, with its own secondary toolbar while on; with it on, the eyedropper picks the group's median colour. It is saved with the session (number of values, or absent when off). It (2–9 values, default 3) groups pixels by OKLab lightness with an optimal (Jenks/Otsu) split and draws each group in its per-channel median colour. |
+| 2026-12-11 | Save / Save as / Export image write the raster being shown. Save overwrites the image file (with a warning); Save as switches the session to the new file; Export only writes a copy. |
+| 2026-12-11 | Extract palette scores paints by how close their best mixes come to the image's main colours (weighted by share), not by gamut set cover. It suggests supply paints only. It can build on the current palette, and its result is added to the active palette or starts a new unsaved one. |
+| 2026-12-11 | Several palettes can be open, one tab each; the selected tab is the active palette that everything else uses. Each keeps its own undo history. Switching tabs drops the previous palette's mixes from the mixing pane and results. Sessions list every open palette with a file (`palettes`) and keep `paletteFile` for the active one. |
+| 2026-12-11 | Shift + left drag pans the image with any tool, like the middle button (tools never see it). |
+| 2026-12-11 | Value-study swatches are multi-select toggles; chosen groups are outlined on the image as an overlay (not saved, not in the session). |
+| 2026-12-11 | The window layout is also kept in the app's preferences, written on quit and applied at launch over the reopened session's (image view only for the same session). Image secondary toolbars are vertical columns beside the tool rail. |
 | 2026-12-10 | Sessions save the selection but it doesn't count as an unsaved change. Saving a session saves unsaved palette changes first. Restoring a session never starts a search. |
 
 ## Open questions

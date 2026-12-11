@@ -90,4 +90,39 @@ public class ImageDocumentTest {
             f.delete() ;
         }
     }
+
+    @Test
+    public void writesARasterAndReadsItBack() throws Exception {
+        File dir = Files.createTempDirectory( "cs-img" ).toFile() ;
+        BufferedImage img = filled( 6, 4, 0x8A5A3C ) ;
+        img.setRGB( 5, 3, 0x123456 ) ;
+        File png = new File( dir, "study.png" ) ;
+        ImageDocument.write( img, png ) ;
+        ImageDocument back = ImageDocument.load( png ) ;
+        assertEquals( 6, back.width() ) ;
+        assertEquals( 0x123456, back.original().getRGB( 5, 3 ) & 0xFFFFFF ) ;
+        assertEquals( 0x8A5A3C, back.original().getRGB( 0, 0 ) & 0xFFFFFF ) ;
+
+        ImageDocument.write( filled( 6, 4, 0xFFFFFF ), png ) ;   // replaces it
+        assertEquals( 0xFFFFFF, ImageDocument.load( png ).original().getRGB( 5, 3 ) & 0xFFFFFF ) ;
+
+        File jpg = new File( dir, "copy.JPG" ) ;
+        ImageDocument.write( img, jpg ) ;
+        assertEquals( 6, ImageDocument.load( jpg ).width() ) ;
+        assertEquals( 2, dir.listFiles().length ) ;                // no temporary files left behind
+    }
+
+    @Test
+    public void refusesTypesItCantWrite() {
+        assertNull( ImageDocument.formatFor( new File( "a.tif" ) ) ) ;
+        assertNull( ImageDocument.formatFor( new File( "noext" ) ) ) ;
+        assertEquals( "jpeg", ImageDocument.formatFor( new File( "a.jpg" ) ) ) ;
+        try {
+            ImageDocument.write( filled( 2, 2, 0 ), new File( "a.tif" ) ) ;
+            fail() ;
+        }
+        catch( java.io.IOException expected ) {
+            // fine
+        }
+    }
 }

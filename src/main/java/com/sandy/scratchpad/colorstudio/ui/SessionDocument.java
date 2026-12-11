@@ -58,7 +58,7 @@ public class SessionDocument {
     private final StudioModel     model ;
     private final PaletteDocument paletteDoc ;
     private final Component       parent ;
-    private final Preferences     prefs     = Preferences.userNodeForPackage( SessionDocument.class ) ;
+    private final Preferences     prefs ;
     private final List<Runnable>  listeners = new CopyOnWriteArrayList<>() ;
 
     private File    file ;
@@ -67,6 +67,12 @@ public class SessionDocument {
     private Shell   shell ;
 
     public SessionDocument( StudioModel model, PaletteDocument paletteDoc, Component parent ) {
+        this( model, paletteDoc, parent, Preferences.userNodeForPackage( SessionDocument.class ) ) ;
+    }
+
+    /** With its own preferences node (tests use a scratch one, so they don't change the app's last session). */
+    SessionDocument( StudioModel model, PaletteDocument paletteDoc, Component parent, Preferences prefs ) {
+        this.prefs      = prefs ;
         this.model      = model ;
         this.paletteDoc = paletteDoc ;
         this.parent     = parent ;
@@ -84,6 +90,12 @@ public class SessionDocument {
      *
      * @return true if a session was opened
      */
+    /** The session file opened by {@link #reopenLast} or last opened / saved; null if none. */
+    public File lastSessionFile() {
+        String path = prefs.get( PREF_LAST_SESSION, null ) ;
+        return path == null ? null : new File( path ) ;
+    }
+
     public boolean reopenLast() {
         String path = prefs.get( PREF_LAST_SESSION, null ) ;
         if( path == null ) return false ;
@@ -138,7 +150,7 @@ public class SessionDocument {
         }
 
         List<String> problems = new ArrayList<>() ;
-        if( !loadPalette( s.paletteFile(), problems ) ) return false ;
+        if( !loadPalettes( s, problems ) ) return false ;
 
         restore( model, s ) ;
         if( shell != null && s.layout() != null ) shell.applyLayout( s.layout() ) ;
@@ -230,6 +242,10 @@ public class SessionDocument {
         }
 
         File palette = model.getPaletteFile() ;
+        List<String> palettes = new ArrayList<>() ;
+        for( StudioModel.OpenPaletteInfo p : model.getOpenPalettes() ) {
+            if( p.file() != null ) palettes.add( p.file().getAbsolutePath() ) ;
+        }
         return new Session( palette == null ? null : palette.getAbsolutePath(),
                             mixing( m ), target,
                             new SessionFile.Search( ss.maxColours(), ss.preferPalette(), ss.allowWater() ),
@@ -237,11 +253,13 @@ public class SessionDocument {
                                                   v.paletteSort().name(), v.sliceLightness() ),
                             new SessionFile.Filter( f.name(), families, f.minR(), f.thetaFrom(), f.thetaTo() ),
                             model.getSelection(), results, null,
-                            model.getImageState().map( SessionDocument::imageData ).orElse( null ) ) ;
+                            model.getImageState().map( SessionDocument::imageData ).orElse( null ),
+                            List.copyOf( palettes ) ) ;
     }
 
     private static SessionFile.ImageData imageData( ImageState s ) {
         return new SessionFile.ImageData( s.path().getAbsolutePath(), s.valueView(),
+                                          s.studyOn() ? s.valueStudy() : null,
                                           s.sample() == null ? null : s.sample().x(),
                                           s.sample() == null ? null : s.sample().y() ) ;
     }
@@ -346,58 +364,67 @@ public class SessionDocument {
         else {
             ImageState.Pixel sample = img.sampleX() != null && img.sampleY() != null
                                       ? new ImageState.Pixel( img.sampleX(), img.sampleY() ) : null ;
-            model.restoreImage( new ImageState( new File( img.path() ), img.valueView(), sample ) ) ;
+            int study = img.valueStudy() == null ? 0 : Math.max( 2, Math.min( 9, img.valueStudy() ) ) ;
+            model.restoreImage( new ImageState( new File( img.path() ), img.valueView(), study, sample ) ) ;
         }
     }
 
     // ---------------- Internals ----------------
 
     /**
-     * Loads the session's palette, unless it is the palette already open and
-     * saved. Asks about unsaved palette changes first.
+     * Opens the session's palettes in tabs, its active one in front. If
+     * exactly those palettes are open already with nothing unsaved, they are
+     * kept as they are (with their undo history). Otherwise asks about
+     * unsaved palette changes first. A palette that can't be read is left
+     * out, with a note in {@code problems}.
      *
      * @return false if the user cancelled
      */
-    private boolean loadPalette( String path, List<String> problems ) {
-        File wanted  = path == null ? null : new File( path ) ;
-        File current = model.getPaletteFile() ;
-        if( wanted != null && current != null && wanted.getAbsoluteFile().equals( current.getAbsoluteFile() )
-            && !model.isPaletteDirty() ) {
-            return true ;
-        }
-        if( !paletteDoc.confirmDiscard() ) return false ;
+    private boolean loadPalettes( Session s, List<String> problems ) {
+        List<File> wanted = new ArrayList<>() ;
+        for( String p : s.openPalettes() ) wanted.add( new File( p ).getAbsoluteFile() ) ;
+        File activeWanted = s.paletteFile() == null ? null : new File( s.paletteFile() ).getAbsoluteFile() ;
 
-        if( wanted == null ) {
-            model.loadPalette( CustomPalette.EMPTY, StudioModel.UNTITLED, null ) ;
+        List<StudioModel.OpenPaletteInfo> now = model.getOpenPalettes() ;
+        boolean same = now.size() == wanted.size() || ( wanted.isEmpty() && now.size() == 1 ) ;
+        for( int i = 0; same && i < now.size(); i++ ) {
+            StudioModel.OpenPaletteInfo p = now.get( i ) ;
+            if( p.dirty() ) same = false ;
+            else if( wanted.isEmpty() ) same = p.file() == null && p.palette().members().isEmpty() ;
+            else same = p.file() != null && p.file().getAbsoluteFile().equals( wanted.get( i ) ) ;
+        }
+        if( same ) {
+            int a = activeWanted == null ? -1 : model.findOpenPalette( activeWanted ) ;
+            if( a >= 0 ) model.activatePalette( a ) ;
             return true ;
         }
-        try {
-            PaletteFile.Loaded loaded = PaletteFile.read( wanted, id -> model.findPaint( id ).isPresent() ) ;
-            model.loadPalette( loaded.palette(), loaded.name(), wanted ) ;
-            if( !loaded.unknownIds().isEmpty() ) {
-                problems.add( "These colours in " + wanted.getName() + " could not be loaded and were left out:\n  "
-                              + String.join( "\n  ", loaded.unknownIds() ) ) ;
+        if( !paletteDoc.confirmDiscardAll() ) return false ;
+
+        List<StudioModel.PaletteContent> loaded = new ArrayList<>() ;
+        int active = 0 ;
+        for( File f : wanted ) {
+            try {
+                PaletteFile.Loaded l = PaletteFile.read( f, id -> model.findPaint( id ).isPresent() ) ;
+                if( f.equals( activeWanted ) ) active = loaded.size() ;
+                loaded.add( new StudioModel.PaletteContent( l.palette(), l.name(), f ) ) ;
+                if( !l.unknownIds().isEmpty() ) {
+                    problems.add( "These colours in " + f.getName() + " could not be loaded and were left out:\n  "
+                                  + String.join( "\n  ", l.unknownIds() ) ) ;
+                }
+            }
+            catch( IOException e ) {
+                problems.add( "The session's palette " + f.getName() + " could not be opened, so it was left out:\n  "
+                              + ( f.exists() ? e.getMessage() : f.getPath() + " (file not found)" ) ) ;
             }
         }
-        catch( IOException e ) {
-            model.loadPalette( CustomPalette.EMPTY, StudioModel.UNTITLED, null ) ;
-            problems.add( "The session's palette could not be opened, so it starts with an empty one:\n  "
-                          + ( wanted.exists() ? e.getMessage() : wanted.getPath() + " (file not found)" ) ) ;
-        }
+        model.replaceOpenPalettes( loaded, active ) ;
         return true ;
     }
 
     private boolean writeTo( File f ) {
         if( !ensurePaletteSaved() ) return false ;
         try {
-            Session s = capture( model ) ;
-            if( shell != null ) s = s.withLayout( shell.captureLayout() ) ;
-            SessionFile.write( f, s ) ;
-            file  = f ;
-            saved = comparable( s ) ;
-            rememberLast( f ) ;
-            refreshDirty() ;
-            fireChanged() ;
+            write( f ) ;
             return true ;
         }
         catch( IOException e ) {
@@ -406,24 +433,86 @@ public class SessionDocument {
         }
     }
 
+    private void write( File f ) throws IOException {
+        Session s = capture( model ) ;
+        if( shell != null ) s = s.withLayout( shell.captureLayout() ) ;
+        SessionFile.write( f, s ) ;
+        file  = f ;
+        saved = comparable( s ) ;
+        rememberLast( f ) ;
+        refreshDirty() ;
+        fireChanged() ;
+    }
+
+    /** What an autosave did. @param message for the status bar; null when there was nothing to do */
+    public record AutosaveResult( Outcome outcome, String message ) {
+        public enum Outcome { NOTHING_TO_SAVE, NOT_NAMED, WAITING_FOR_PALETTE, SAVED, FAILED }
+    }
+
     /**
-     * The session only names the palette file, so unsaved palette changes
+     * Saves the session to its file if it, or any open palette, has unsaved
+     * changes, without asking anything: an autosave never opens a dialog.
+     * Open palettes with a file are saved along with it. An untitled palette
+     * with colours would need a file chosen, so nothing is saved until it
+     * has one. An untitled session is left alone too.
+     */
+    public AutosaveResult autosave() {
+        if( file == null ) return new AutosaveResult( AutosaveResult.Outcome.NOT_NAMED, null ) ;
+        List<StudioModel.OpenPaletteInfo> palettes = model.getOpenPalettes() ;
+        boolean anyPaletteDirty = palettes.stream().anyMatch( StudioModel.OpenPaletteInfo::dirty ) ;
+        if( !dirty && !anyPaletteDirty ) return new AutosaveResult( AutosaveResult.Outcome.NOTHING_TO_SAVE, null ) ;
+        for( StudioModel.OpenPaletteInfo p : palettes ) {
+            if( p.file() == null && !p.palette().members().isEmpty() ) {
+                return new AutosaveResult( AutosaveResult.Outcome.WAITING_FOR_PALETTE,
+                                           "Autosave paused: save the palette \"" + p.name() + "\" once to give it a file" ) ;
+            }
+        }
+        try {
+            for( int i = 0; i < palettes.size(); i++ ) {
+                if( palettes.get( i ).dirty() && palettes.get( i ).file() != null ) paletteDoc.writeQuietly( i ) ;
+            }
+            write( file ) ;
+            return new AutosaveResult( AutosaveResult.Outcome.SAVED, "Autosaved " + getName() ) ;
+        }
+        catch( IOException e ) {
+            return new AutosaveResult( AutosaveResult.Outcome.FAILED, "Autosave failed: " + e.getMessage() ) ;
+        }
+    }
+
+    /**
+     * The session only names the palette files, so unsaved palette changes
      * would be lost from it: save them first (an empty untitled palette is
-     * fine as it is).
+     * fine as it is, and is left out of the session).
      */
     private boolean ensurePaletteSaved() {
-        boolean untitled = model.getPaletteFile() == null ;
-        boolean empty    = model.getPalette().members().isEmpty() ;
-        if( !model.isPaletteDirty() && !( untitled && !empty ) ) return true ;
-        if( untitled && empty ) return true ;
+        List<StudioModel.OpenPaletteInfo> palettes = model.getOpenPalettes() ;
+        List<Integer> unsaved = new ArrayList<>() ;
+        List<String>  names   = new ArrayList<>() ;
+        for( int i = 0; i < palettes.size(); i++ ) {
+            StudioModel.OpenPaletteInfo p = palettes.get( i ) ;
+            boolean emptyUntitled = p.file() == null && p.palette().members().isEmpty() ;
+            if( emptyUntitled ) continue ;
+            if( p.dirty() || p.file() == null ) {
+                unsaved.add( i ) ;
+                names.add( "\"" + p.name() + "\"" ) ;
+            }
+        }
+        if( unsaved.isEmpty() ) return true ;
 
-        Object[] options = { "Save palette", "Cancel" } ;
+        Object[] options = { unsaved.size() == 1 ? "Save palette" : "Save palettes", "Cancel" } ;
         int answer = JOptionPane.showOptionDialog( parent,
-                "The session refers to the palette file, and the palette \"" + model.getPaletteName()
-                + "\"\nhas unsaved changes. Save the palette first?",
+                "The session refers to the palette files, and "
+                + ( unsaved.size() == 1 ? "the palette " + names.get( 0 ) + " has" : "the palettes " + String.join( ", ", names ) + " have" )
+                + "\nunsaved changes. Save " + ( unsaved.size() == 1 ? "it" : "them" ) + " first?",
                 "Save session", JOptionPane.OK_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE,
                 null, options, options[0] ) ;
-        return answer == 0 && paletteDoc.save() ;
+        if( answer != 0 ) return false ;
+        int wasActive = model.getActivePaletteIndex() ;
+        for( int i : unsaved ) {
+            if( !paletteDoc.save( i ) ) return false ;
+        }
+        model.activatePalette( wasActive ) ;
+        return true ;
     }
 
     /** The parts that count for "unsaved": everything but the selection and the window layout. */

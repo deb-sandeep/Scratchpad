@@ -39,8 +39,8 @@ import java.util.List ;
  * background, fill, frame, achievable gamut, paints, palette mixes, live
  * mix. Later milestones add image clusters and the target.
  *
- * Click a colour to select it, double-click (or Ctrl-Shift-click) to add
- * it to the mix, Ctrl-click to add it to the palette, Option-Shift-click
+ * Click a colour to select it, double-click to put it in the mix or take it
+ * out again, Ctrl-Shift-click to add one more part, Ctrl-click to add it to the palette, Option-Shift-click
  * anywhere to make that colour the target, drag it to the mixing pane or the
  * palette list, right-click for a menu. Hover for its name, r and theta.
  */
@@ -127,7 +127,7 @@ public class ColourWheelComponent extends JComponent {
                 else if( e.getButton() == MouseEvent.BUTTON1 ) {
                     if( e.isControlDown() && e.isShiftDown() ) paintMenu.addToMix( id ) ;
                     else if( e.isControlDown() )               paintMenu.addToPalette( id ) ;
-                    else if( e.getClickCount() == 2 )          paintMenu.addToMix( id ) ;   // the first click already selected it
+                    else if( e.getClickCount() == 2 )          paintMenu.toggleInMix( id ) ;   // the first click already selected it
                     else {
                         model.setSelection( id ) ;
                         pressedId    = id ;          // a drag from here carries the colour
@@ -224,9 +224,10 @@ public class ColourWheelComponent extends JComponent {
         }
         ColorInfo c = model.describe( idAt( e ) ).orElse( null ) ;
         if( c == null ) return null ;
-        return String.format( "<html>%s%s · r %.2f · θ %d°<br><small>Double-click: add to mix · Ctrl-click: add to palette · ⌥⇧-click: set as target · "
+        return String.format( "<html>%s%s · r %.2f · θ %d°<br><small>%s · Ctrl-click: add to palette · ⌥⇧-click: set as target · "
                               + "drag to the mix or palette · right-click: more</small></html>",
-                              c.name(), c.isMix() ? " (mix)" : "", c.color().r(), Math.round( c.color().theta() ) ) ;
+                              c.name(), c.isMix() ? " (mix)" : "", c.color().r(), Math.round( c.color().theta() ),
+                              model.isInMix( c.ref().id() ) ? "Double-click: remove from mix" : "Double-click: add to mix" ) ;
     }
 
     @Override

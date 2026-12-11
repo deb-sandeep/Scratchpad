@@ -1,7 +1,5 @@
 package com.sandy.scratchpad.colorstudio.ui.image;
 
-import com.sandy.scratchpad.colorstudio.ui.common.Icons ;
-import com.sandy.scratchpad.colorstudio.ui.common.Icons.Glyph ;
 import com.formdev.flatlaf.FlatClientProperties ;
 import com.sandy.scratchpad.colorstudio.colorwheel.HueFamily ;
 import com.sandy.scratchpad.colorstudio.colorwheel.WheelMapper ;
@@ -11,11 +9,9 @@ import com.sandy.scratchpad.colorstudio.model.StudioModel ;
 import com.sandy.scratchpad.colorstudio.model.event.ModelEvent ;
 import com.sandy.scratchpad.colorstudio.ui.common.SwatchIcon ;
 
-import javax.swing.Action ;
 import javax.swing.BorderFactory ;
 import javax.swing.Box ;
 import javax.swing.BoxLayout ;
-import javax.swing.JButton ;
 import javax.swing.JLabel ;
 import javax.swing.JPanel ;
 import javax.swing.UIManager ;
@@ -26,7 +22,8 @@ import java.util.Locale ;
 /**
  * Under the image: the sampled colour (swatch, hex, r, θ, L, family), the
  * nearest supply paint and the nearest palette colour with how far off each
- * is, and Match sample.
+ * is. There is no Match button: an eyedropper click makes the sample the
+ * target and starts the search by itself.
  */
 public class SampleReadout extends JPanel {
 
@@ -36,7 +33,7 @@ public class SampleReadout extends JPanel {
     private final JLabel nearest = new JLabel() ;
     private Color fill = null ;
 
-    public SampleReadout( StudioModel model, Action match ) {
+    public SampleReadout( StudioModel model ) {
         super( new BorderLayout( 10, 0 ) ) ;
         this.model = model ;
         setBorder( BorderFactory.createEmptyBorder( 6, 10, 6, 10 ) ) ;
@@ -51,14 +48,8 @@ public class SampleReadout extends JPanel {
         text.add( Box.createVerticalStrut( 2 ) ) ;
         text.add( nearest ) ;
 
-        JButton matchButton = Icons.iconOnly( new JButton( match ), Glyph.TARGET ) ;
-        JPanel east = new JPanel( new BorderLayout() ) ;
-        east.setOpaque( false ) ;
-        east.add( matchButton, BorderLayout.CENTER ) ;
-
         add( swatch, BorderLayout.WEST ) ;
         add( text,   BorderLayout.CENTER ) ;
-        add( east,   BorderLayout.EAST ) ;
 
         show( model.getImageSample().orElse( null ) ) ;
         model.addListener( e -> {
@@ -78,9 +69,10 @@ public class SampleReadout extends JPanel {
         }
         fill = s.rgb().toAwtColor() ;
         WheelMapper.Placement p = WheelMapper.fromRgb( s.rgb() ) ;
-        values.setText( String.format( Locale.ROOT, "<html><b>%s</b> &nbsp;r %.2f · θ %d° · L %.2f · %s &nbsp;<font color='gray'>at %d, %d</font></html>",
+        String where = s.valueGroup() == null ? "" : "median of " + s.valueGroup() + " " ;
+        values.setText( String.format( Locale.ROOT, "<html><b>%s</b> &nbsp;r %.2f · θ %d° · L %.2f · %s &nbsp;<font color='gray'>%sat %d, %d</font></html>",
                                        s.rgb().toHex(), p.r(), Math.round( p.theta() ), p.lightness(),
-                                       HueFamily.of( p.theta() ).getDisplayName(), s.x(), s.y() ) ) ;
+                                       HueFamily.of( p.theta() ).getDisplayName(), where, s.x(), s.y() ) ) ;
 
         StringBuilder sb = new StringBuilder( "<html>" ) ;
         model.nearestSupplyPaint( s.rgb() ).ifPresent( n -> sb.append( "Nearest paint: <b>" ).append( n.name() )

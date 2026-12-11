@@ -131,23 +131,60 @@ public final class OptimalMixSearch {
         Best all = new Best( count ) ;
         for( Best b : perFirst ) for( Scored s : b.list ) all.offer( s ) ;
 
-        // Report each through the real model and 8-bit colour, as the mixing pane will show it
         List<Result> results = new ArrayList<>() ;
-        for( Scored s : all.sorted() ) {
-            List<Ingredient> recipe = new ArrayList<>() ;
-            List<MixingModel.Part> parts = new ArrayList<>() ;
-            for( int t = 0; t < s.idx.length; t++ ) {
-                recipe.add( new Ingredient( pool.get( s.idx[ t ] ).ref(), s.parts[ t ] ) ) ;
-                parts .add( new MixingModel.Part( pool.get( s.idx[ t ] ).color(), s.parts[ t ] ) ) ;
-            }
-            double strength = Math.round( s.strength * 100 ) / 100.0 ;
-            ResolvedColor colour = Dilution.dilute( model.mix( parts ), strength ) ;
-            double dE = OkLab.display( OkLab.deltaE( OkLab.of( colour.rgb() ), goal ) ) ;
-            results.add( new Result( List.copyOf( recipe ), strength, colour, dE, dE + penalty( s.idx ) ) ) ;
-        }
+        for( Scored s : all.sorted() ) results.add( toResult( s, goal ) ) ;
         results.sort( Comparator.comparingDouble( Result::cost ) ) ;
         progress.accept( 1 ) ;
         return results ;
+    }
+
+    /**
+     * The best recipe that uses pool colour {@code must} (any recipe if
+     * {@code must} is negative), with the same scoring as {@link #search}.
+     * Runs on the calling thread, for callers that run many small searches
+     * side by side (e.g. the palette optimiser).
+     *
+     * @return the best recipe, or null if the pool is empty
+     */
+    public Result bestWith( RgbColor target, int must ) {
+        int n = pool.size() ;
+        if( n == 0 || must >= n ) return null ;
+        double[] goal = OkLab.of( target ) ;
+        Best best = new Best( 1 ) ;
+        int[] one = { 1 } ;
+        List<int[]> pairRatios   = settings.maxColours() >= 2 ? RATIOS_2 : List.of() ;
+        List<int[]> tripleRatios = settings.maxColours() >= 3 ? RATIOS_3 : List.of() ;
+        for( int i = 0; i < n; i++ ) {
+            if( must < 0 || i == must ) try_( best, goal, new int[]{ i }, one ) ;
+            for( int j = i + 1; j < n; j++ ) {
+                boolean pairHas = must < 0 || i == must || j == must ;
+                if( pairHas ) for( int[] r : pairRatios ) try_( best, goal, new int[]{ i, j }, r ) ;
+                if( tripleRatios.isEmpty() ) continue ;
+                for( int k = j + 1; k < n; k++ ) {
+                    if( !pairHas && k != must ) continue ;
+                    for( int[] r : tripleRatios ) try_( best, goal, new int[]{ i, j, k }, r ) ;
+                }
+            }
+        }
+        List<Scored> found = best.sorted() ;
+        return found.isEmpty() ? null : toResult( found.get( 0 ), goal ) ;
+    }
+
+    private static final List<int[]> RATIOS_2 = ratios( 2, MAX_PAIR_PARTS ) ;
+    private static final List<int[]> RATIOS_3 = ratios( 3, MAX_TRIPLE_PARTS ) ;
+
+    /** Reports a candidate through the real model and 8-bit colour, as the mixing pane will show it. */
+    private Result toResult( Scored s, double[] goal ) {
+        List<Ingredient> recipe = new ArrayList<>() ;
+        List<MixingModel.Part> parts = new ArrayList<>() ;
+        for( int t = 0; t < s.idx.length; t++ ) {
+            recipe.add( new Ingredient( pool.get( s.idx[ t ] ).ref(), s.parts[ t ] ) ) ;
+            parts .add( new MixingModel.Part( pool.get( s.idx[ t ] ).color(), s.parts[ t ] ) ) ;
+        }
+        double strength = Math.round( s.strength * 100 ) / 100.0 ;
+        ResolvedColor colour = Dilution.dilute( model.mix( parts ), strength ) ;
+        double dE = OkLab.display( OkLab.deltaE( OkLab.of( colour.rgb() ), goal ) ) ;
+        return new Result( List.copyOf( recipe ), strength, colour, dE, dE + penalty( s.idx ) ) ;
     }
 
     // ---------------- Scoring ----------------

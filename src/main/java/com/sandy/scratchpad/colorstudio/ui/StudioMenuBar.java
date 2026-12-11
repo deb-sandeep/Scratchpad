@@ -3,6 +3,7 @@ package com.sandy.scratchpad.colorstudio.ui;
 import com.sandy.scratchpad.colorstudio.ui.StudioActions.Id ;
 
 import javax.swing.ButtonGroup ;
+import javax.swing.JCheckBoxMenuItem ;
 import javax.swing.JMenu ;
 import javax.swing.JMenuBar ;
 import javax.swing.JMenuItem ;
@@ -15,17 +16,13 @@ import javax.swing.JRadioButtonMenuItem ;
  */
 public class StudioMenuBar extends JMenuBar {
 
-    public StudioMenuBar( StudioActions actions, JMenu imageMenu ) {
+    public StudioMenuBar( StudioActions actions, JMenu imageMenu, JMenu autosaveMenu ) {
 
         JMenu file = new JMenu( "File" ) ;
-        file.add( actions.get( Id.NEW_PALETTE ) ) ;
-        file.add( actions.get( Id.OPEN_PALETTE ) ) ;
-        file.add( actions.get( Id.SAVE_PALETTE ) ) ;
-        file.add( actions.get( Id.SAVE_PALETTE_AS ) ) ;
-        file.addSeparator() ;
         file.add( actions.get( Id.OPEN_SESSION ) ) ;
         file.add( actions.get( Id.SAVE_SESSION ) ) ;
         file.add( actions.get( Id.SAVE_SESSION_AS ) ) ;
+        file.add( autosaveMenu ) ;
         file.addSeparator() ;
         file.add( actions.get( Id.EXIT ) ) ;
         add( file ) ;
@@ -44,11 +41,26 @@ public class StudioMenuBar extends JMenuBar {
             theme.add( item ) ;
         }
         view.add( theme ) ;
+        view.addSeparator() ;
+        for( StudioPanel p : StudioPanel.values() ) {
+            view.add( new JCheckBoxMenuItem( actions.get( StudioActions.panelId( p ) ) ) ) ;
+        }
+        view.add( actions.get( Id.SHOW_ALL_PANELS ) ) ;
+        view.addSeparator() ;
+        view.add( actions.get( Id.MAXIMIZE_IMAGE ) ) ;
         add( view ) ;
 
         JMenu palette = new JMenu( "Palette" ) ;
+        palette.add( actions.get( Id.NEW_PALETTE ) ) ;
+        palette.add( actions.get( Id.OPEN_PALETTE ) ) ;
+        palette.add( actions.get( Id.SAVE_PALETTE ) ) ;
+        palette.add( actions.get( Id.SAVE_PALETTE_AS ) ) ;
+        palette.add( actions.get( Id.CLOSE_PALETTE ) ) ;
+        palette.addSeparator() ;
         palette.add( actions.get( Id.ADD_TO_PALETTE ) ) ;
         palette.add( actions.get( Id.REMOVE_FROM_PALETTE ) ) ;
+        palette.addSeparator() ;
+        palette.add( actions.get( Id.CLEAR_PALETTE ) ) ;
         add( palette ) ;
         JMenu mix = new JMenu( "Mix" ) ;
         mix.add( actions.get( Id.ADD_TO_MIX ) ) ;

@@ -22,7 +22,8 @@ import java.util.List ;
  *
  * <pre>
  * { "version": 1,
- *   "paletteFile": "dusk.palette.json",        relative to the session file when it can be
+ *   "paletteFile": "dusk.palette.json",        the active palette, relative to the session file when it can be
+ *   "palettes": [ "dusk.palette.json", … ],   every open palette with a file, in tab order (absent in older sessions)
  *   "mixing":  { ingredients, name, model, strength, editingMixId },
  *   "target":  { hex, r, theta, lightness, source, label }   or null
  *   "search":  { maxColours, preferPalette, allowWater },
@@ -30,8 +31,9 @@ import java.util.List ;
  *   "filter":  { name, families, minR, thetaFrom, thetaTo },
  *   "selection": "Burnt Sienna",
  *   "results": { recipes, beforeSearch, lastFilled }   the last search, or null
- *   "layout":  { theme, column1Fraction, column3Width, inspectorHeight, imageFraction },
- *   "image":   { path, valueView, sampleX, sampleY }   or null; zoom and position are in "layout" }
+ *   "layout":  { theme, column1Fraction, column3Width, inspectorHeight, imageFraction,
+ *                imageZoom, imageCentreX, imageCentreY, hiddenPanels, imageMaximized },
+ *   "image":   { path, valueView, valueStudy, sampleX, sampleY }   or null; zoom and position are in "layout" }
  * </pre>
  *
  * Plain data only: the UI turns it into model state and back.
@@ -44,20 +46,36 @@ public final class SessionFile {
     @JsonInclude( JsonInclude.Include.ALWAYS )
     public record Session( String paletteFile, Mixing mixing, TargetData target, Search search,
                            View view, Filter filter, String selection, Results results,
-                           Layout layout, ImageData image ) {
+                           Layout layout, ImageData image, List<String> palettes ) {
+
+        /** With only the active palette open. */
+        public Session( String paletteFile, Mixing mixing, TargetData target, Search search,
+                        View view, Filter filter, String selection, Results results,
+                        Layout layout, ImageData image ) {
+            this( paletteFile, mixing, target, search, view, filter, selection, results, layout, image, null ) ;
+        }
 
         public Session( String paletteFile, Mixing mixing, TargetData target, Search search,
                         View view, Filter filter, String selection, ImageData image ) {
-            this( paletteFile, mixing, target, search, view, filter, selection, null, null, image ) ;
+            this( paletteFile, mixing, target, search, view, filter, selection, null, null, image, null ) ;
+        }
+
+        /**
+         * The palette files to open, in tab order: {@link #palettes()}, or
+         * just {@link #paletteFile()} for a session from before there were tabs.
+         */
+        public List<String> openPalettes() {
+            if( palettes != null && !palettes.isEmpty() ) return palettes ;
+            return paletteFile == null ? List.of() : List.of( paletteFile ) ;
         }
 
         /** The same session without the selection and layout, which don't by themselves make a session unsaved. */
         public Session withoutPresentation() {
-            return new Session( paletteFile, mixing, target, search, view, filter, null, results, null, image ) ;
+            return new Session( paletteFile, mixing, target, search, view, filter, null, results, null, image, palettes ) ;
         }
 
         public Session withLayout( Layout l ) {
-            return new Session( paletteFile, mixing, target, search, view, filter, selection, results, l, image ) ;
+            return new Session( paletteFile, mixing, target, search, view, filter, selection, results, l, image, palettes ) ;
         }
     }
 
@@ -69,11 +87,27 @@ public final class SessionFile {
     /**
      * The window: theme, and the panel sizes. Column 1's share of the width
      * and the image's share of column 2 are fractions; the palette column
-     * and the inspector keep their size in pixels.
+     * and the inspector keep their size in pixels. Also which panels are
+     * hidden (names of {@code ui.StudioPanel}; null or empty for none) and
+     * whether the image fills the window.
      */
     public record Layout( String theme, double column1Fraction, int column3Width,
                           int inspectorHeight, double imageFraction,
-                          Double imageZoom, double imageCentreX, double imageCentreY ) {
+                          Double imageZoom, double imageCentreX, double imageCentreY,
+                          List<String> hiddenPanels, boolean imageMaximized ) {
+
+        /** The same layout without the image's zoom and position (they belong to one image). */
+        public Layout withoutImageView() {
+            return new Layout( theme, column1Fraction, column3Width, inspectorHeight, imageFraction,
+                               null, 0.5, 0.5, hiddenPanels, imageMaximized ) ;
+        }
+
+        /** With every panel showing. */
+        public Layout( String theme, double column1Fraction, int column3Width, int inspectorHeight, double imageFraction,
+                       Double imageZoom, double imageCentreX, double imageCentreY ) {
+            this( theme, column1Fraction, column3Width, inspectorHeight, imageFraction,
+                  imageZoom, imageCentreX, imageCentreY, null, false ) ;
+        }
 
         /** Without an image view (imageZoom null: nothing to restore). */
         public Layout( String theme, double column1Fraction, int column3Width, int inspectorHeight, double imageFraction ) {
@@ -83,10 +117,18 @@ public final class SessionFile {
 
     /**
      * The reference image: its file (relative to the session file when it can
-     * be), whether the value view is on, and the eyedropper's last sample
-     * (image pixels; null for none). The operations list comes with M8.
+     * be), whether the value view is on, the value study's number of values
+     * (null or absent when off, as in older sessions), and the eyedropper's
+     * last sample (image pixels; null for none). The operations list comes
+     * with M8.
      */
-    public record ImageData( String path, boolean valueView, Integer sampleX, Integer sampleY ) {}
+    public record ImageData( String path, boolean valueView, Integer valueStudy, Integer sampleX, Integer sampleY ) {
+
+        /** With the value study off. */
+        public ImageData( String path, boolean valueView, Integer sampleX, Integer sampleY ) {
+            this( path, valueView, null, sampleX, sampleY ) ;
+        }
+    }
 
     public record Part( String id, int parts ) {}
 
@@ -106,13 +148,34 @@ public final class SessionFile {
     @JsonInclude( JsonInclude.Include.ALWAYS )
     record Dto( int version, String paletteFile, Mixing mixing, TargetData target, Search search,
                 View view, Filter filter, String selection, Results results, Layout layout,
-                ImageData image ) {}
+                ImageData image, List<String> palettes ) {}
 
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable( SerializationFeature.INDENT_OUTPUT )
             .disable( DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES ) ;
 
     private SessionFile() {}
+
+    /** A layout as JSON text, e.g. for keeping it in the app's preferences. */
+    public static String layoutToJson( Layout l ) {
+        try {
+            return JSON.writeValueAsString( l ) ;
+        }
+        catch( JsonProcessingException e ) {
+            throw new IllegalStateException( "a layout always converts to JSON", e ) ;
+        }
+    }
+
+    /** A layout from {@link #layoutToJson}; null if the text is missing or not a layout. */
+    public static Layout layoutFromJson( String json ) {
+        if( json == null || json.isBlank() ) return null ;
+        try {
+            return JSON.readValue( json, Layout.class ) ;
+        }
+        catch( JsonProcessingException e ) {
+            return null ;
+        }
+    }
 
     /** Reads a session; its palette path comes back absolute. */
     public static Session read( File file ) throws IOException {
@@ -136,9 +199,17 @@ public final class SessionFile {
 
         String palette = dto.paletteFile() == null || dto.paletteFile().isBlank() ? null
                        : dir( file ).resolve( dto.paletteFile() ).normalize().toString() ;
+        List<String> palettes = null ;
+        if( dto.palettes() != null ) {
+            palettes = new java.util.ArrayList<>() ;
+            for( String p : dto.palettes() ) {
+                if( p != null && !p.isBlank() ) palettes.add( dir( file ).resolve( p ).normalize().toString() ) ;
+            }
+            palettes = List.copyOf( palettes ) ;
+        }
         return new Session( palette, dto.mixing(), dto.target(), dto.search(), dto.view(), dto.filter(),
                             dto.selection(), dto.results(), dto.layout(),
-                            image( dto.image(), p -> dir( file ).resolve( p ).normalize().toString() ) ) ;
+                            image( dto.image(), p -> dir( file ).resolve( p ).normalize().toString() ), palettes ) ;
     }
 
     /**
@@ -148,9 +219,14 @@ public final class SessionFile {
      */
     public static void write( File file, Session s ) throws IOException {
         String palette = s.paletteFile() == null ? null : relative( file, s.paletteFile() ) ;
+        List<String> palettes = null ;
+        if( s.palettes() != null ) {
+            palettes = new java.util.ArrayList<>() ;
+            for( String p : s.palettes() ) palettes.add( relative( file, p ) ) ;
+        }
         Dto dto = new Dto( VERSION, palette, s.mixing(), s.target(), s.search(), s.view(), s.filter(),
                            s.selection(), s.results(), s.layout(),
-                           image( s.image(), p -> relative( file, p ) ) ) ;
+                           image( s.image(), p -> relative( file, p ) ), palettes ) ;
 
         File tmp = File.createTempFile( ".session-", ".tmp", dir( file ).toFile() ) ;
         try {
@@ -166,7 +242,7 @@ public final class SessionFile {
     /** The image with its path changed (absolute on read, relative on write); null for none. */
     private static ImageData image( ImageData d, java.util.function.UnaryOperator<String> path ) {
         if( d == null || d.path() == null || d.path().isBlank() ) return null ;
-        return new ImageData( path.apply( d.path() ), d.valueView(), d.sampleX(), d.sampleY() ) ;
+        return new ImageData( path.apply( d.path() ), d.valueView(), d.valueStudy(), d.sampleX(), d.sampleY() ) ;
     }
 
     /** "study.session.json" → "study". */

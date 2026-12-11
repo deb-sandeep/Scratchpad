@@ -1,26 +1,36 @@
 package com.sandy.scratchpad.colorstudio.ui.palette;
 
+import javax.swing.JTabbedPane ;
+import java.util.function.IntConsumer ;
+
 import com.formdev.flatlaf.FlatClientProperties ;
 import com.sandy.scratchpad.colorstudio.core.mixing.ResolvedColor ;
-import com.sandy.scratchpad.colorstudio.ui.common.ColorMenu ;
-import com.sandy.scratchpad.colorstudio.ui.common.ColorTransfer ;
 import com.sandy.scratchpad.colorstudio.core.palette.ColorRef ;
 import com.sandy.scratchpad.colorstudio.core.palette.CustomPalette ;
 import com.sandy.scratchpad.colorstudio.model.StudioModel ;
 import com.sandy.scratchpad.colorstudio.model.ViewSettings.PaletteSort ;
 import com.sandy.scratchpad.colorstudio.model.event.ModelEvent ;
+import com.sandy.scratchpad.colorstudio.ui.StudioActions ;
+import com.sandy.scratchpad.colorstudio.ui.StudioActions.Id ;
+import com.sandy.scratchpad.colorstudio.ui.common.ColorMenu ;
+import com.sandy.scratchpad.colorstudio.ui.common.ColorTransfer ;
+import com.sandy.scratchpad.colorstudio.ui.common.Icons ;
+import com.sandy.scratchpad.colorstudio.ui.common.Icons.Glyph ;
 import com.sandy.scratchpad.colorstudio.ui.common.PlaceholderBody ;
 import com.sandy.scratchpad.colorstudio.ui.common.SectionPanel ;
 
+import javax.swing.Action ;
 import javax.swing.BorderFactory ;
 import javax.swing.DefaultListModel ;
 import javax.swing.DropMode ;
+import javax.swing.JButton ;
 import javax.swing.JComboBox ;
 import javax.swing.JComponent ;
 import javax.swing.JLabel ;
 import javax.swing.JList ;
 import javax.swing.JPanel ;
 import javax.swing.JScrollPane ;
+import javax.swing.JToolBar ;
 import javax.swing.KeyStroke ;
 import javax.swing.ListSelectionModel ;
 import javax.swing.TransferHandler ;
@@ -44,6 +54,13 @@ import java.util.List ;
  * the palette. Click a row
  * to select the colour everywhere; × or Delete removes it; right-click for
  * the colour's menu (add to mix, remove, copy, …).
+ *
+ * A toolbar under the header holds the Palette menu's commands as icons:
+ * New, Open, Save, Save as · Add selected, Remove selected · Clear.
+ *
+ * Under it, a tab for each open palette (• marks unsaved changes; × closes
+ * it). The selected tab is the active palette: the list, the wheel, the
+ * gamut and every palette command work on it.
  */
 public class PaletteListPanel extends SectionPanel {
 
@@ -57,13 +74,25 @@ public class PaletteListPanel extends SectionPanel {
     private final JLabel                   file = new JLabel() ;
     private final CardLayout               cards = new CardLayout() ;
     private final JPanel                   cardPanel = new JPanel( cards ) ;
+    private final JTabbedPane              tabs = new JTabbedPane() ;
 
     /** True while the list is being set from the model, so its listeners don't write back. */
     private boolean syncing ;
 
-    public PaletteListPanel( StudioModel model ) {
+    /** @param closeTab closes the open palette at an index (asking about unsaved changes) */
+    public PaletteListPanel( StudioModel model, StudioActions actions, IntConsumer closeTab ) {
         super( "Custom palette" ) ;
         this.model = model ;
+
+        tabs.setTabLayoutPolicy( JTabbedPane.SCROLL_TAB_LAYOUT ) ;
+        tabs.putClientProperty( FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, true ) ;
+        tabs.putClientProperty( FlatClientProperties.TABBED_PANE_TAB_CLOSE_TOOLTIPTEXT, "Close this palette" ) ;
+        tabs.putClientProperty( FlatClientProperties.TABBED_PANE_TAB_CLOSE_CALLBACK, closeTab ) ;
+        tabs.putClientProperty( FlatClientProperties.TABBED_PANE_SHOW_CONTENT_SEPARATOR, false ) ;
+        tabs.putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
+        tabs.addChangeListener( e -> {
+            if( !syncing && tabs.getSelectedIndex() >= 0 ) model.activatePalette( tabs.getSelectedIndex() ) ;
+        } ) ;
 
         JLabel sortLabel = new JLabel( "Sort:" ) ;
         sortLabel.putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
@@ -82,12 +111,17 @@ public class PaletteListPanel extends SectionPanel {
         cardPanel.add( new PlaceholderBody( "<html><center>Select a colour and use<br>“Add to palette” in the inspector</center></html>" ), EMPTY ) ;
         cardPanel.add( scroll, LIST ) ;
 
+        JPanel top = new JPanel( new BorderLayout() ) ;
+        top.add( toolBar( actions ), BorderLayout.NORTH ) ;
+        top.add( tabs,               BorderLayout.CENTER ) ;
+        top.add( file,               BorderLayout.SOUTH ) ;
         JPanel body = new JPanel( new BorderLayout() ) ;
-        body.add( file,      BorderLayout.NORTH ) ;
+        body.add( top,       BorderLayout.NORTH ) ;
         body.add( cardPanel, BorderLayout.CENTER ) ;
         setBody( body ) ;
 
         rebuild() ;
+        rebuildTabs() ;
         showDocument( model.getPaletteName(), model.getPaletteFile(), model.isPaletteDirty() ) ;
 
         model.addListener( e -> {
@@ -95,7 +129,69 @@ public class PaletteListPanel extends SectionPanel {
             else if( e instanceof ModelEvent.ViewChanged ) rebuild() ;
             else if( e instanceof ModelEvent.SelectionChanged ) syncSelection() ;
             else if( e instanceof ModelEvent.PaletteDocumentChanged d ) showDocument( d.name(), d.file(), d.dirty() ) ;
+            else if( e instanceof ModelEvent.OpenPalettesChanged ) rebuildTabs() ;
         } ) ;
+    }
+
+    /** One tab per open palette, the active one selected. Tabs hold nothing: the list below shows the active palette. */
+    private void rebuildTabs() {
+        syncing = true ;
+        try {
+            List<StudioModel.OpenPaletteInfo> open = model.getOpenPalettes() ;
+            while( tabs.getTabCount() > open.size() ) tabs.removeTabAt( tabs.getTabCount() - 1 ) ;
+            while( tabs.getTabCount() < open.size() ) tabs.addTab( "", emptyTab() ) ;
+            for( int i = 0; i < open.size(); i++ ) {
+                StudioModel.OpenPaletteInfo p = open.get( i ) ;
+                tabs.setTitleAt( i, p.name() + ( p.dirty() ? " •" : "" ) ) ;
+                tabs.setToolTipTextAt( i, "<html><b>" + p.name() + "</b>" + ( p.dirty() ? " (unsaved)" : "" ) + "<br>"
+                        + ( p.file() == null ? "Not saved yet" : p.file().getPath() ) + "<br>"
+                        + p.palette().members().size() + " colours</html>" ) ;
+            }
+            tabs.setSelectedIndex( model.getActivePaletteIndex() ) ;
+        }
+        finally {
+            syncing = false ;
+        }
+    }
+
+    private static JComponent emptyTab() {
+        JPanel p = new JPanel() ;
+        p.setPreferredSize( new java.awt.Dimension( 0, 0 ) ) ;
+        p.setMaximumSize( new java.awt.Dimension( 0, 0 ) ) ;
+        return p ;
+    }
+
+    private static JToolBar toolBar( StudioActions actions ) {
+        JToolBar bar = new JToolBar() ;
+        bar.setFloatable( false ) ;
+        bar.setRollover( true ) ;
+        bar.setBorder( BorderFactory.createEmptyBorder( 4, 6, 0, 6 ) ) ;
+        Id[][] groups = {
+            { Id.NEW_PALETTE, Id.OPEN_PALETTE, Id.SAVE_PALETTE, Id.SAVE_PALETTE_AS, Id.CLOSE_PALETTE },
+            { Id.ADD_TO_PALETTE, Id.REMOVE_FROM_PALETTE },
+            { Id.CLEAR_PALETTE }
+        } ;
+        for( int i = 0; i < groups.length; i++ ) {
+            if( i > 0 ) bar.addSeparator() ;
+            for( Id id : groups[i] ) {
+                Action a = actions.get( id ) ;
+                bar.add( Icons.iconOnly( new JButton( a ), glyphOf( id ) ) ) ;
+            }
+        }
+        return bar ;
+    }
+
+    private static Glyph glyphOf( Id id ) {
+        switch( id ) {
+            case NEW_PALETTE:         return Glyph.NEW_FILE ;
+            case OPEN_PALETTE:        return Glyph.OPEN_FOLDER ;
+            case SAVE_PALETTE:        return Glyph.SAVE ;
+            case SAVE_PALETTE_AS:     return Glyph.SAVE_AS ;
+            case CLOSE_PALETTE:       return Glyph.CLOSE ;
+            case ADD_TO_PALETTE:      return Glyph.ADD_TO_PALETTE ;
+            case REMOVE_FROM_PALETTE: return Glyph.REMOVE_FROM_PALETTE ;
+            default:                  return Glyph.TRASH ;
+        }
     }
 
     // ---------------- List setup ----------------

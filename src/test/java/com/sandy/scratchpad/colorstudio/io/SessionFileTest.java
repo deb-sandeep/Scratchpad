@@ -96,4 +96,49 @@ public class SessionFileTest {
         assertEquals( "study", SessionFile.nameFromFile( new File( "/a/study.session.json" ) ) ) ;
         assertEquals( "study.session.json", SessionFile.withExtension( new File( "/a/study" ) ).getName() ) ;
     }
+
+    @Test
+    public void layoutKeepsHiddenPanelsAndMaximize() throws IOException {
+        File f = new File( root, "panels.session.json" ) ;
+        SessionFile.Layout l = new SessionFile.Layout( "DARK", 0.37, 340, 170, 0.48, 0.5, 0.25, 0.75,
+                                                       List.of( "INSPECTOR", "PALETTE" ), true ) ;
+        Session s = sample( null ).withLayout( l ) ;
+        SessionFile.write( f, s ) ;
+        assertEquals( l, SessionFile.read( f ).layout() ) ;
+    }
+
+    @Test
+    public void olderLayoutsShowEveryPanel() throws IOException {
+        File f = new File( root, "old.session.json" ) ;
+        Files.writeString( f.toPath(), "{ \"version\": 1, \"layout\": { \"theme\": \"LIGHT\", \"column1Fraction\": 0.4,"
+                                       + " \"column3Width\": 320, \"inspectorHeight\": 150, \"imageFraction\": 0.55 } }" ) ;
+        SessionFile.Layout l = SessionFile.read( f ).layout() ;
+        assertNull( l.hiddenPanels() ) ;
+        assertFalse( l.imageMaximized() ) ;
+    }
+
+    @Test
+    public void olderImagesHaveNoValueStudy() throws IOException {
+        File f = new File( root, "old-image.session.json" ) ;
+        Files.writeString( f.toPath(), "{ \"version\": 1, \"image\": { \"path\": \"/p/dusk.jpg\", \"valueView\": true,"
+                                       + " \"sampleX\": 3, \"sampleY\": 4 } }" ) ;
+        SessionFile.ImageData d = SessionFile.read( f ).image() ;
+        assertNull( d.valueStudy() ) ;
+        assertTrue( d.valueView() ) ;
+        assertEquals( Integer.valueOf( 3 ), d.sampleX() ) ;
+    }
+
+    @Test
+    public void aLayoutSurvivesTheTripThroughPreferencesText() {
+        SessionFile.Layout l = new SessionFile.Layout( "DARK", 0.37, 340, 170, 0.48, 1.5, 0.25, 0.75,
+                                                       List.of( "INSPECTOR" ), false ) ;
+        assertEquals( l, SessionFile.layoutFromJson( SessionFile.layoutToJson( l ) ) ) ;
+        assertNull( SessionFile.layoutFromJson( null ) ) ;
+        assertNull( SessionFile.layoutFromJson( "not json" ) ) ;
+
+        SessionFile.Layout noView = l.withoutImageView() ;
+        assertNull( noView.imageZoom() ) ;
+        assertEquals( l.column3Width(), noView.column3Width() ) ;
+        assertEquals( l.hiddenPanels(), noView.hiddenPanels() ) ;
+    }
 }

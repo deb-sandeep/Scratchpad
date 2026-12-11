@@ -2,6 +2,7 @@ package com.sandy.scratchpad.colorstudio.ui.mixing;
 
 import com.sandy.scratchpad.colorstudio.core.mixing.OptimalMixSearch ;
 import com.sandy.scratchpad.colorstudio.model.StudioModel ;
+import com.sandy.scratchpad.colorstudio.model.Target ;
 import com.sandy.scratchpad.colorstudio.model.event.ModelEvent ;
 
 import javax.swing.SwingUtilities ;
@@ -44,9 +45,14 @@ public final class MixSearchRunner {
     /** Quiet time after the last target change before a search starts on its own. */
     private static final int AUTO_DELAY_MS = 350 ;
 
-    /** Starts a search once the target has stopped changing (an L slider drag fires many changes). */
+    /**
+     * Starts a search on its own: at once for a new colour (an image sample,
+     * a wheel pick, a typed hex), after a quiet time when only the target's
+     * lightness moved (an L slider drag fires many changes).
+     */
     private final Timer auto ;
     private Object lastSettings ;
+    private Target lastTarget ;
 
     public MixSearchRunner( StudioModel model ) {
         this.model = model ;
@@ -57,15 +63,27 @@ public final class MixSearchRunner {
         model.addListener( e -> {
             if( e instanceof ModelEvent.TargetChanged t ) {
                 if( isRunning() ) cancel() ;
-                if( t.target() != null && !model.isRestoring() ) auto.restart() ;   // every new target gets searched
-                else                                              auto.stop() ;
+                if( t.target() != null && !model.isRestoring() ) {   // every new target gets searched
+                    auto.setInitialDelay( lightnessOnly( lastTarget, t.target() ) ? AUTO_DELAY_MS : 0 ) ;
+                    auto.restart() ;
+                }
+                else auto.stop() ;
+                lastTarget = t.target() ;
             }
             else if( e instanceof ModelEvent.SearchChanged s && !s.settings().equals( lastSettings ) ) {
                 // Up to / prefer palette / allow water changed: search again for the same target
                 lastSettings = s.settings() ;
+                auto.setInitialDelay( AUTO_DELAY_MS ) ;
                 if( canStart() && !model.isRestoring() ) auto.restart() ;
             }
         } ) ;
+    }
+
+    /** True if b is a with only its lightness changed (same origin, same r and θ), as an L slider drag does. */
+    static boolean lightnessOnly( Target a, Target b ) {
+        return a != null && b != null && a.source() == b.source() && java.util.Objects.equals( a.label(), b.label() )
+               && Math.abs( a.placement().r() - b.placement().r() ) < 1e-9
+               && Math.abs( a.placement().theta() - b.placement().theta() ) < 1e-9 ;
     }
 
     public void addListener( Consumer<State> l ) {

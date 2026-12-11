@@ -30,13 +30,15 @@ import java.util.Map ;
 public final class StudioActions {
 
     public enum Id {
-        NEW_PALETTE, OPEN_PALETTE, SAVE_PALETTE, SAVE_PALETTE_AS,
+        NEW_PALETTE, OPEN_PALETTE, SAVE_PALETTE, SAVE_PALETTE_AS, CLOSE_PALETTE,
         OPEN_SESSION, SAVE_SESSION, SAVE_SESSION_AS,
-        ADD_TO_PALETTE, REMOVE_FROM_PALETTE,
+        ADD_TO_PALETTE, REMOVE_FROM_PALETTE, CLEAR_PALETTE,
         ADD_TO_MIX, ADD_MIX_TO_PALETTE, UPDATE_MIX, LOAD_MIX, CLEAR_MIX,
         FIND_MIX, CLEAR_TARGET,
         UNDO, REDO,
         THEME_LIGHT, THEME_DARK,
+        PANEL_COLOUR_SPACE, PANEL_INSPECTOR, PANEL_IMAGE, PANEL_MIXING, PANEL_PALETTE,
+        SHOW_ALL_PANELS, MAXIMIZE_IMAGE,
         EXIT, ABOUT
     }
 
@@ -46,11 +48,15 @@ public final class StudioActions {
         void openPalette() ;
         void savePalette() ;
         void savePaletteAs() ;
+        void closePalette() ;
         void openSession() ;
         void saveSession() ;
         void saveSessionAs() ;
         void requestExit() ;
         void showAbout() ;
+        void togglePanel( StudioPanel p ) ;
+        void showAllPanels() ;
+        void toggleImageMaximized() ;
     }
 
     private static final int MENU = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx() ;
@@ -64,6 +70,10 @@ public final class StudioActions {
         define( Id.OPEN_PALETTE,    "Open palette…",     key( KeyEvent.VK_O, MENU ), host::openPalette ) ;
         define( Id.SAVE_PALETTE,    "Save palette",      key( KeyEvent.VK_S, MENU ), host::savePalette ) ;
         define( Id.SAVE_PALETTE_AS, "Save palette as…",  null,                       host::savePaletteAs ) ;
+        define( Id.CLOSE_PALETTE,   "Close palette",     key( KeyEvent.VK_W, MENU ), host::closePalette )
+                .putValue( Action.SHORT_DESCRIPTION, "Close the active palette's tab (asks about unsaved changes)" ) ;
+        actions.get( Id.NEW_PALETTE ) .putValue( Action.SHORT_DESCRIPTION, "Open a new, empty palette in its own tab" ) ;
+        actions.get( Id.OPEN_PALETTE ).putValue( Action.SHORT_DESCRIPTION, "Open palette files, each in its own tab" ) ;
         define( Id.OPEN_SESSION,    "Open session…",     key( KeyEvent.VK_O, MENU | SHIFT ), host::openSession ) ;
         define( Id.SAVE_SESSION,    "Save session",      key( KeyEvent.VK_S, MENU | SHIFT ), host::saveSession ) ;
         define( Id.SAVE_SESSION_AS, "Save session as…",  null,                               host::saveSessionAs ) ;
@@ -72,6 +82,12 @@ public final class StudioActions {
                                 () -> addSelected( model ) ) ;
         Action remove = define( Id.REMOVE_FROM_PALETTE, "Remove selected from palette", null,
                                 () -> removeSelected( model ) ) ;
+        Action clearP = define( Id.CLEAR_PALETTE, "Clear palette", null, model::clearPalette ) ;
+        clearP.putValue( Action.SHORT_DESCRIPTION, "Remove every colour and mix from the palette (keeps its file; undoable)" ) ;
+        clearP.setEnabled( !model.getPalette().members().isEmpty() ) ;
+        model.addListener( e -> {
+            if( e instanceof ModelEvent.PaletteChanged p ) clearP.setEnabled( !p.palette().members().isEmpty() ) ;
+        } ) ;
         Action toMix   = define( Id.ADD_TO_MIX,         "Add selected to mix",           key( KeyEvent.VK_M, MENU | SHIFT ),
                                  () -> { String id = model.getSelection() ; if( id != null ) model.addToMix( ColorRef.of( id ) ) ; } ) ;
         Action saveMix = define( Id.ADD_MIX_TO_PALETTE, "Add live mix to palette",       null, model::addLiveMixToPalette ) ;
@@ -123,12 +139,28 @@ public final class StudioActions {
         followTheme( light, dark, themes.getTheme() ) ;
         themes.addListener( t -> followTheme( light, dark, t ) ) ;
 
+        // Panels: ⌘1 … ⌘5 show or hide one; the frame reports the state back through showPanels
+        int vk = KeyEvent.VK_1 ;
+        for( StudioPanel p : StudioPanel.values() ) {
+            Action a = define( panelId( p ), p.title(), key( vk++, MENU ), () -> host.togglePanel( p ) ) ;
+            a.putValue( Action.SHORT_DESCRIPTION, "Show or hide the " + p.title().toLowerCase() + " panel" ) ;
+        }
+        define( Id.SHOW_ALL_PANELS, "Show all panels", key( KeyEvent.VK_0, MENU | SHIFT ), host::showAllPanels ) ;
+        Action max = define( Id.MAXIMIZE_IMAGE, "Maximize image", key( KeyEvent.VK_ENTER, MENU | SHIFT ),
+                             host::toggleImageMaximized ) ;
+        max.putValue( Action.SHORT_DESCRIPTION, "Hide the other panels and give the image the whole window" ) ;
+        Icons.withIcon( max, Glyph.MAXIMIZE ) ;
+        showPanels( PanelVisibility.ALL ) ;
+
         define( Id.EXIT,  "Exit",                  key( KeyEvent.VK_Q, MENU ), host::requestExit ) ;
         define( Id.ABOUT, "About Color Studio",    null,                       host::showAbout ) ;
 
         Icons.withIcon( get( Id.NEW_PALETTE ),        Glyph.NEW_FILE ) ;
         Icons.withIcon( get( Id.OPEN_PALETTE ),       Glyph.OPEN_FOLDER ) ;
         Icons.withIcon( get( Id.SAVE_PALETTE ),       Glyph.SAVE ) ;
+        Icons.withIcon( get( Id.SAVE_PALETTE_AS ),    Glyph.SAVE_AS ) ;
+        Icons.withIcon( get( Id.REMOVE_FROM_PALETTE ), Glyph.REMOVE_FROM_PALETTE ) ;
+        Icons.withIcon( get( Id.CLEAR_PALETTE ),      Glyph.TRASH ) ;
         Icons.withIcon( get( Id.OPEN_SESSION ),       Glyph.OPEN_SESSION ) ;
         Icons.withIcon( get( Id.SAVE_SESSION ),       Glyph.SAVE_SESSION ) ;
         Icons.withIcon( get( Id.UNDO ),               Glyph.UNDO ) ;
@@ -146,6 +178,36 @@ public final class StudioActions {
 
     public Action get( Id id ) {
         return actions.get( id ) ;
+    }
+
+    /** The View menu item that shows or hides this panel. */
+    public static Id panelId( StudioPanel p ) {
+        switch( p ) {
+            case COLOUR_SPACE: return Id.PANEL_COLOUR_SPACE ;
+            case INSPECTOR:    return Id.PANEL_INSPECTOR ;
+            case IMAGE:        return Id.PANEL_IMAGE ;
+            case MIXING:       return Id.PANEL_MIXING ;
+            default:           return Id.PANEL_PALETTE ;
+        }
+    }
+
+    /**
+     * Brings the panel actions in step with what the window shows: ticks,
+     * the last visible panel can't be hidden, and Maximize turns into
+     * Restore while the image fills the window.
+     */
+    public void showPanels( PanelVisibility v ) {
+        for( StudioPanel p : StudioPanel.values() ) {
+            Action a = get( panelId( p ) ) ;
+            a.putValue( Action.SELECTED_KEY, v.isVisible( p ) ) ;
+            a.setEnabled( v.canToggle( p ) ) ;
+        }
+        get( Id.SHOW_ALL_PANELS ).setEnabled( !v.equals( PanelVisibility.ALL ) ) ;
+        Action max = get( Id.MAXIMIZE_IMAGE ) ;
+        max.putValue( Action.NAME, v.maximized() ? "Restore panels" : "Maximize image" ) ;
+        max.putValue( Action.SHORT_DESCRIPTION, v.maximized() ? "Bring back the other panels"
+                                                              : "Hide the other panels and give the image the whole window" ) ;
+        max.putValue( Action.SMALL_ICON, Icons.of( v.maximized() ? Glyph.UNMAXIMIZE : Glyph.MAXIMIZE ) ) ;
     }
 
     // ---------------- Internals ----------------

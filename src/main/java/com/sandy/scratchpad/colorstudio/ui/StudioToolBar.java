@@ -12,8 +12,8 @@ import javax.swing.JToggleButton ;
 import javax.swing.JToolBar ;
 
 /**
- * Icon buttons: New / Open / Save palette · Open / Save session · Undo, Redo ·
- * Find mix; on the right the Light | Dark theme switch and the session name.
+ * Icon buttons: Open / Save session · Undo, Redo · Find mix (the palette's
+ * file buttons are on the palette panel's own toolbar); on the right the Light | Dark theme switch and the session name.
  * Each button's label is its tooltip.
  */
 public class StudioToolBar extends JToolBar {
@@ -24,10 +24,6 @@ public class StudioToolBar extends JToolBar {
         setFloatable( false ) ;
         setRollover( true ) ;
 
-        add( button( actions, Id.NEW_PALETTE,  Glyph.NEW_FILE ) ) ;
-        add( button( actions, Id.OPEN_PALETTE, Glyph.OPEN_FOLDER ) ) ;
-        add( button( actions, Id.SAVE_PALETTE, Glyph.SAVE ) ) ;
-        addSeparator() ;
         add( button( actions, Id.OPEN_SESSION, Glyph.OPEN_SESSION ) ) ;
         add( button( actions, Id.SAVE_SESSION, Glyph.SAVE_SESSION ) ) ;
         addSeparator() ;

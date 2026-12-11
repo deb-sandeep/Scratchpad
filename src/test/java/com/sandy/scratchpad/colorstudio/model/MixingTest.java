@@ -172,4 +172,19 @@ public class MixingTest {
         assertTrue( ex.summary(), ex.summary().contains( "cancel" ) ) ;
         assertTrue( ex.details().toString(), ex.details().stream().anyMatch( d -> d.contains( "100% of that cancels" ) && d.contains( "180°" ) ) ) ;
     }
+
+    @Test
+    public void removingFromTheMixTakesTheWholeWellAndKeepsTheTarget() {
+        model.addToMix( BLUE ) ;
+        model.addToMix( BLUE ) ;
+        model.addToMix( ORANGE ) ;
+        model.setTarget( Target.ofHex( "#808080" ) ) ;
+        assertTrue( model.isInMix( "Blue" ) ) ;
+
+        assertTrue( model.removeFromMix( BLUE ) ) ;
+        assertFalse( model.isInMix( "Blue" ) ) ;
+        assertEquals( 1, model.getMixing().ingredients().size() ) ;
+        assertTrue( "taking a colour out is tuning, not a new case", model.getTarget().isPresent() ) ;
+        assertFalse( "not in the pane", model.removeFromMix( BLUE ) ) ;
+    }
 }

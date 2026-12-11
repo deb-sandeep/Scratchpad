@@ -36,7 +36,19 @@ public class ColorMenu {
         model.addToPalette( ColorRef.of( id ) ) ;
     }
 
-    /** Double-click or Ctrl-Shift-click: one more part in the mixing pane (beeps if every well is taken). */
+    /**
+     * Double-click: puts the colour in the mixing pane, or takes it out if it
+     * is already there (beeps if every well is taken).
+     */
+    public void toggleInMix( String id ) {
+        if( model.isInMix( id ) ) {
+            model.setSelection( id ) ;
+            model.removeFromMix( ColorRef.of( id ) ) ;
+        }
+        else addToMix( id ) ;
+    }
+
+    /** Ctrl-Shift-click: one more part in the mixing pane (beeps if every well is taken). */
     public void addToMix( String id ) {
         model.setSelection( id ) ;
         if( !model.addToMix( ColorRef.of( id ) ) ) Toolkit.getDefaultToolkit().beep() ;
@@ -60,10 +72,16 @@ public class ColorMenu {
         else {
             menu.add( item( "Add to palette" + hint( "Ctrl-click" ), () -> model.addToPalette( ref ) ) ) ;
         }
-        JMenuItem mix = item( "Add to mix" + hint( "double-click" ), () -> addToMix( id ) ) ;
-        mix.setEnabled( model.canAddToMix( id ) ) ;
-        if( !mix.isEnabled() ) mix.setToolTipText( "Every well is taken; remove a colour first" ) ;
-        menu.add( mix ) ;
+        if( model.isInMix( id ) ) {
+            menu.add( item( "Add one more part to mix" + hint( "Ctrl-Shift-click" ), () -> addToMix( id ) ) ) ;
+            menu.add( item( "Remove from mix" + hint( "double-click" ), () -> toggleInMix( id ) ) ) ;
+        }
+        else {
+            JMenuItem mix = item( "Add to mix" + hint( "double-click" ), () -> addToMix( id ) ) ;
+            mix.setEnabled( model.canAddToMix( id ) ) ;
+            if( !mix.isEnabled() ) mix.setToolTipText( "Every well is taken; remove a colour first" ) ;
+            menu.add( mix ) ;
+        }
         if( info.isMix() ) {
             menu.add( item( "Edit in the mixing pane", () -> model.loadMixIntoPane( id ) ) ) ;
             menu.add( item( "Rename…", () -> rename( info, invoker ) ) ) ;

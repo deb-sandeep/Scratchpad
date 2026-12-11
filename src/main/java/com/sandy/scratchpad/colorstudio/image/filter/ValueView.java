@@ -42,6 +42,11 @@ public final class ValueView {
         return out ;
     }
 
+    /** The packed sRGB grey whose OKLab lightness is L (0–1). */
+    public static int grey( double L ) {
+        return GREY[ (int) Math.round( Math.max( 0, Math.min( 1, L ) ) * L_STEPS ) ] ;
+    }
+
     /** OKLab lightness of a packed sRGB pixel, 0–1. */
     public static double lightness( int rgb ) {
         double r = Sampler.toLinear( rgb >> 16 ), g = Sampler.toLinear( rgb >> 8 ), b = Sampler.toLinear( rgb ) ;

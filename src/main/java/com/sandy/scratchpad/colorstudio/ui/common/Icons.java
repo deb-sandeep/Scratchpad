@@ -34,7 +34,8 @@ public final class Icons {
         ZOOM_IN, ZOOM_OUT, FIT, OPEN_IMAGE, CLOSE,
         EYEDROPPER, PAN, VALUE, TARGET, LOCATE,
         TRASH, LIST, RESTORE, STOP, ADD_TO_PALETTE,
-        ADD_TO_MIX, CHECK, SAVE_AS_NEW, RESET
+        ADD_TO_MIX, CHECK, SAVE_AS_NEW, RESET, MAXIMIZE,
+        UNMAXIMIZE, SAVE_AS, REMOVE_FROM_PALETTE, VALUE_STUDY, EXPORT, EXTRACT_PALETTE
     }
 
     private Icons() {}
@@ -338,6 +339,44 @@ public final class Icons {
                 polyline( g, 2.3, 2.6, 3.8, 5.6, 7, 4.4 ) ;
                 break ;
             }
+            case SAVE_AS:     // a floppy with a pencil: save under a new name
+                floppy( g ) ;
+                pencilBadge( g, ink, paper ) ;
+                break ;
+            case REMOVE_FROM_PALETTE:
+                g.draw( new RoundRectangle2D.Double( 1.5, 1.5, 13, 13, 4, 4 ) ) ;
+                g.draw( new Line2D.Double( 4.5, 8, 11.5, 8 ) ) ;
+                break ;
+            case VALUE_STUDY: {   // a square in three value bands: dark, mid, light
+                g.draw( new RoundRectangle2D.Double( 1.5, 1.5, 13, 13, 2, 2 ) ) ;
+                g.fill( new Rectangle2D.Double( 1.5, 10.2, 13, 4.3 ) ) ;
+                g.setColor( new Color( ink.getRed(), ink.getGreen(), ink.getBlue(), Math.max( 1, ink.getAlpha() * 2 / 5 ) ) ) ;
+                g.fill( new Rectangle2D.Double( 1.5, 5.9, 13, 4.3 ) ) ;
+                g.setColor( ink ) ;
+                break ;
+            }
+            case EXTRACT_PALETTE:  // a picture above a row of three paint dots
+                g.draw( new RoundRectangle2D.Double( 1.5, 1.5, 13, 8.5, 2, 2 ) ) ;
+                polyline( g, 2.2, 9.2, 5.5, 5.5, 8, 8, 10, 6, 13.8, 9.2 ) ;
+                for( int i = 0; i < 3; i++ ) g.fill( new Ellipse2D.Double( 2.2 + i * 4.6, 11.8, 3, 3 ) ) ;
+                break ;
+            case EXPORT:          // a tray with an arrow leaving it
+                polyline( g, 2, 9, 2, 14, 14, 14, 14, 9 ) ;
+                g.draw( new Line2D.Double( 8, 11, 8, 1.8 ) ) ;
+                polyline( g, 4.8, 5, 8, 1.8, 11.2, 5 ) ;
+                break ;
+            case MAXIMIZE:    // arrows out to two corners
+                g.draw( new Line2D.Double( 9.5, 6.5, 13.5, 2.5 ) ) ;
+                polyline( g, 9.5, 2.5, 13.5, 2.5, 13.5, 6.5 ) ;
+                g.draw( new Line2D.Double( 6.5, 9.5, 2.5, 13.5 ) ) ;
+                polyline( g, 2.5, 9.5, 2.5, 13.5, 6.5, 13.5 ) ;
+                break ;
+            case UNMAXIMIZE:  // arrows in from two corners
+                g.draw( new Line2D.Double( 13.5, 2.5, 9.5, 6.5 ) ) ;
+                polyline( g, 9.5, 2.5, 9.5, 6.5, 13.5, 6.5 ) ;
+                g.draw( new Line2D.Double( 2.5, 13.5, 6.5, 9.5 ) ) ;
+                polyline( g, 2.5, 9.5, 6.5, 9.5, 6.5, 13.5 ) ;
+                break ;
             default:
                 throw new IllegalArgumentException( glyph.name() ) ;
         }
@@ -381,6 +420,22 @@ public final class Icons {
         g.setStroke( new BasicStroke( 1.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND ) ) ;
         g.draw( face ) ;
         polyline( g, 12.2, 10.3, 12.2, 12.2, 13.6, 13.1 ) ;
+    }
+
+    /** A small pencil at the bottom right, on a patch of paper: "under a new name". */
+    private static void pencilBadge( Graphics2D g, Color ink, Color paper ) {
+        Path2D pencil = new Path2D.Double() ;
+        pencil.moveTo( 8.6, 15.4 ) ;     // tip
+        pencil.lineTo( 9.2, 12.8 ) ;
+        pencil.lineTo( 14.0, 8.0 ) ;
+        pencil.lineTo( 16.0, 10.0 ) ;
+        pencil.lineTo( 11.2, 14.8 ) ;
+        pencil.closePath() ;
+        g.setColor( paper ) ;
+        g.fill( new Rectangle2D.Double( 7.6, 7.2, 8.4, 8.8 ) ) ;
+        g.setColor( ink ) ;
+        g.setStroke( new BasicStroke( 1.1f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND ) ) ;
+        g.draw( pencil ) ;
     }
 
     private static void magnifier( Graphics2D g ) {

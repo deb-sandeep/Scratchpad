@@ -31,8 +31,8 @@ import java.util.function.Consumer ;
 /**
  * Draws the reference image at a zoom level inside a scroll pane, with the
  * eyedropper's sample marked, and hands the left mouse button to the active
- * {@link CanvasTool}. The middle button pans; the wheel scrolls, and with
- * Ctrl / Cmd zooms around the pointer.
+ * {@link CanvasTool}. The middle button, or Shift + left drag with any tool,
+ * pans; the wheel scrolls, and with Ctrl / Cmd zooms around the pointer.
  *
  * Above 100% pixels are drawn as crisp squares; below, from a smoothly
  * scaled copy made in the background (a quick rough version is drawn
@@ -49,6 +49,9 @@ public class ImageCanvas extends JComponent implements Scrollable {
     private ImageDocument doc ;
     private BufferedImage shown ;        // the original or its value view
     private ImageSample   sample ;
+    private byte[]        overlayMask ;   // image pixels to outline and dot (e.g. value-study groups); null for none
+    private BufferedImage overlayCache ;  // the last overlay drawn, and where
+    private String        overlayCacheKey ;
     private double        zoom = 1 ;
     private boolean       fit  = true ;  // follow the viewport's size until the user zooms
     private CanvasTool    tool ;
@@ -67,7 +70,12 @@ public class ImageCanvas extends JComponent implements Scrollable {
             @Override
             public void mousePressed( MouseEvent e ) {
                 if( doc == null ) return ;
-                if( SwingUtilities.isMiddleMouseButton( e ) ) { panFrom = e.getLocationOnScreen() ; return ; }
+                boolean shiftPan = SwingUtilities.isLeftMouseButton( e ) && e.isShiftDown() ;
+                if( SwingUtilities.isMiddleMouseButton( e ) || shiftPan ) {
+                    panFrom = e.getLocationOnScreen() ;
+                    setCursor( java.awt.Cursor.getPredefinedCursor( java.awt.Cursor.MOVE_CURSOR ) ) ;
+                    return ;
+                }
                 if( SwingUtilities.isLeftMouseButton( e ) && tool != null ) tool.pressed( ImageCanvas.this, e ) ;
             }
 
@@ -84,8 +92,17 @@ public class ImageCanvas extends JComponent implements Scrollable {
             }
 
             @Override
+            public void mouseMoved( MouseEvent e ) {
+                if( doc != null && panFrom == null && tool != null ) tool.moved( ImageCanvas.this, e ) ;
+            }
+
+            @Override
             public void mouseReleased( MouseEvent e ) {
-                if( panFrom != null ) { panFrom = null ; return ; }
+                if( panFrom != null ) {
+                    panFrom = null ;
+                    setCursor( tool == null ? null : tool.cursor() ) ;
+                    return ;
+                }
                 if( doc != null && SwingUtilities.isLeftMouseButton( e ) && tool != null ) tool.released( ImageCanvas.this, e ) ;
             }
 
@@ -133,6 +150,29 @@ public class ImageCanvas extends JComponent implements Scrollable {
         repaint() ;
     }
 
+    /** What is drawn now (the original, its value view or a study); null with no image. */
+    public BufferedImage getShown() {
+        return shown ;
+    }
+
+    /** The image being shown, or null. */
+    public ImageDocument getDocument() {
+        return doc ;
+    }
+
+    /**
+     * Areas to mark over the image (not part of it, so never saved): a mask
+     * of the image's pixels, row by row, labelling each pixel's area (0 for
+     * none), drawn as a thin line round each
+     * area and sparse dots inside. Null for none.
+     */
+    public void setOverlayMask( byte[] mask ) {
+        overlayMask     = mask ;
+        overlayCache    = null ;
+        overlayCacheKey = null ;
+        repaint() ;
+    }
+
     public void setSample( ImageSample s ) {
         sample = s ;
         repaint() ;
@@ -141,6 +181,20 @@ public class ImageCanvas extends JComponent implements Scrollable {
     public void setTool( CanvasTool t ) {
         tool = t ;
         setCursor( t == null ? null : t.cursor() ) ;
+    }
+
+    /** The eyedropper's sample, or null. */
+    public ImageSample getSample() {
+        return sample ;
+    }
+
+    /** True if a canvas point is on the sample marker (its square or ticks), so it can be grabbed. */
+    public boolean isOnSampleMarker( Point p ) {
+        Rectangle r = sampleSquare() ;
+        if( r == null ) return false ;
+        int reach = TICK + 4 ;
+        r.grow( reach, reach ) ;
+        return r.contains( p ) ;
     }
 
     public void addZoomListener( Consumer<Double> l ) {
@@ -213,6 +267,11 @@ public class ImageCanvas extends JComponent implements Scrollable {
     public void scrollBy( int dx, int dy ) {
         Rectangle v = visible() ;
         scrollTo( v.x + dx, v.y + dy ) ;
+    }
+
+    /** Image coordinates of a canvas point, on the image or not (fractional; for dragging past an edge). */
+    public double[] toImageCoords( Point p ) {
+        return new double[]{ p.x / zoom, p.y / zoom } ;
     }
 
     /** The image pixel under a canvas point, or null if it isn't on the image. */
@@ -306,28 +365,54 @@ public class ImageCanvas extends JComponent implements Scrollable {
             g.drawImage( shown, 0, 0, w, h, null ) ;
             startScaling() ;
         }
+        paintOverlay( g, w, h ) ;
         paintSample( g ) ;
         g.dispose() ;
+    }
+
+    /** The overlay's line and dots, made at screen resolution for the part being painted. */
+    private void paintOverlay( Graphics2D g, int w, int h ) {
+        if( overlayMask == null || doc == null || shown == null || overlayMask.length != doc.width() * doc.height()
+            || shown.getWidth() != doc.width() || shown.getHeight() != doc.height() ) return ;
+        Rectangle clip = g.getClipBounds() != null ? g.getClipBounds() : new Rectangle( 0, 0, w, h ) ;
+        Rectangle r = clip.intersection( new Rectangle( 0, 0, w, h ) ) ;
+        if( r.isEmpty() ) return ;
+        String key = System.identityHashCode( overlayMask ) + "/" + System.identityHashCode( shown ) + "/" + zoom + "/" + r ;
+        if( !key.equals( overlayCacheKey ) ) {
+            overlayCache    = com.sandy.scratchpad.colorstudio.image.filter.RegionOverlay.render(
+                    overlayMask, shown, doc.width(), doc.height(), zoom, r.x, r.y, r.width, r.height ) ;
+            overlayCacheKey = key ;
+        }
+        g.drawImage( overlayCache, r.x, r.y, null ) ;
+    }
+
+    private static final int TICK = 7 ;   // length of the marker's ticks
+
+    /** The marker's square over the sampled pixels, in canvas coordinates; null with no sample. */
+    private Rectangle sampleSquare() {
+        if( sample == null ) return null ;
+        int half = Sampler.SIZE / 2 ;
+        double x0 = ( sample.x() - half ) * zoom, y0 = ( sample.y() - half ) * zoom ;
+        double side = Math.max( 6, Sampler.SIZE * zoom ) ;
+        double cx = ( sample.x() + 0.5 ) * zoom, cy = ( sample.y() + 0.5 ) * zoom ;
+        if( side == 6 ) { x0 = cx - 3 ; y0 = cy - 3 ; }
+        return new Rectangle( (int) Math.round( x0 ), (int) Math.round( y0 ),
+                              (int) Math.round( side ), (int) Math.round( side ) ) ;
     }
 
     /** A square over the sampled pixels, with ticks so it shows on any colour. */
     private void paintSample( Graphics2D g ) {
         if( sample == null ) return ;
         g.setRenderingHint( RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON ) ;
-        int half = Sampler.SIZE / 2 ;
-        double x0 = ( sample.x() - half ) * zoom, y0 = ( sample.y() - half ) * zoom ;
-        double side = Math.max( 6, Sampler.SIZE * zoom ) ;
         double cx = ( sample.x() + 0.5 ) * zoom, cy = ( sample.y() + 0.5 ) * zoom ;
-        if( side == 6 ) { x0 = cx - 3 ; y0 = cy - 3 ; }
-        Rectangle r = new Rectangle( (int) Math.round( x0 ), (int) Math.round( y0 ),
-                                     (int) Math.round( side ), (int) Math.round( side ) ) ;
+        Rectangle r = sampleSquare() ;
         g.setStroke( new BasicStroke( 3f ) ) ;
         g.setColor( Color.BLACK ) ;
         g.draw( r ) ;
         g.setStroke( new BasicStroke( 1.4f ) ) ;
         g.setColor( Color.WHITE ) ;
         g.draw( r ) ;
-        int t = 7 ;
+        int t = TICK ;
         int mx = (int) Math.round( cx ), my = (int) Math.round( cy ) ;
         for( Color c : new Color[]{ Color.BLACK, Color.WHITE } ) {
             g.setColor( c ) ;

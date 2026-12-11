@@ -112,4 +112,60 @@ public class PaletteEditingTest {
         }
         return null ;
     }
+
+    @Test
+    public void clearingThePaletteIsOneUndoableStepThatKeepsItsFile() {
+        java.io.File f = new java.io.File( "/palettes/dusk.palette.json" ) ;
+        model.loadPalette( com.sandy.scratchpad.colorstudio.core.palette.CustomPalette.EMPTY.withAdded( YELLOW ), "dusk", f ) ;
+        model.addToPalette( BLUE ) ;
+        model.addToPalette( RED ) ;
+        var before = model.getPalette() ;
+
+        model.clearPalette() ;
+        assertTrue( model.getPalette().members().isEmpty() ) ;
+        assertEquals( f, model.getPaletteFile() ) ;
+        assertEquals( "dusk", model.getPaletteName() ) ;
+        assertTrue( model.isPaletteDirty() ) ;
+        assertEquals( "Undo Clear palette", model.getCommands().currentState().undoName() ) ;
+
+        model.getCommands().undo() ;
+        assertEquals( before, model.getPalette() ) ;
+        model.getCommands().redo() ;
+        assertTrue( model.getPalette().members().isEmpty() ) ;
+
+        model.getCommands().undo() ;
+        model.getCommands().undo() ;
+        model.getCommands().undo() ;
+        assertFalse( model.getCommands().canUndo() ) ;
+        model.clearPalette() ;
+        model.clearPalette() ;                         // already empty: no second step
+        model.getCommands().undo() ;
+        assertFalse( model.getCommands().canUndo() ) ;
+    }
+
+    @Test
+    public void addingSeveralIsOneUndoStepAndANewPaletteIsUnsaved() {
+        StudioModel m = new StudioModel() ;
+        try { m.setSupply( com.sandy.scratchpad.colorstudio.colorwheel.palette.PaletteManager.fromDefaultConfig() ) ; }
+        catch( Exception e ) { throw new RuntimeException( e ) ; }
+        java.util.List<com.sandy.scratchpad.colorstudio.core.mixing.OptimalMixSearch.Candidate> supply = m.supplyCandidates() ;
+        assertTrue( supply.size() > 10 ) ;
+        com.sandy.scratchpad.colorstudio.core.palette.ColorRef a = supply.get( 0 ).ref(), b = supply.get( 1 ).ref(), c = supply.get( 2 ).ref() ;
+
+        m.addToPalette( a ) ;
+        m.addAllToPalette( java.util.List.of( a, b, c ), "Add paints from image" ) ;   // a is already there
+        assertEquals( 3, m.getPalette().size() ) ;
+        assertEquals( 3, m.palettePaintCandidates().size() ) ;
+        m.getCommands().undo() ;
+        assertEquals( 1, m.getPalette().size() ) ;
+
+        m.startNewPalette( "dusk palette", java.util.List.of( b, c ), "Paints from dusk.jpg" ) ;
+        assertEquals( "dusk palette", m.getPaletteName() ) ;
+        assertNull( m.getPaletteFile() ) ;
+        assertEquals( 2, m.getPalette().size() ) ;
+        assertTrue( m.isPaletteDirty() ) ;
+        m.getCommands().undo() ;
+        assertEquals( 0, m.getPalette().size() ) ;
+        assertFalse( m.getCommands().canUndo() ) ;   // the old palette's history is gone
+    }
 }

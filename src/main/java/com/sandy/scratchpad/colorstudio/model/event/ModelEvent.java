@@ -56,6 +56,12 @@ public sealed interface ModelEvent {
     record PaletteDocumentChanged( String name, File file, boolean dirty ) implements ModelEvent {}
 
     /**
+     * Palettes were opened or closed, another became active, or one's name
+     * or unsaved state changed. Read the details from the model.
+     */
+    record OpenPalettesChanged( int count, int active ) implements ModelEvent {}
+
+    /**
      * The mixing pane changed (ingredients, parts, name or model), or the
      * live mix's colour did (a palette or supply change).
      *

@@ -79,4 +79,64 @@ public class ImageSamplingTest {
         assertTrue( model.getImageSample().isEmpty() ) ;
         assertNull( model.getImageState().get().sample() ) ;
     }
+
+    @Test
+    public void replacingTheImageKeepsSettingsAndRereadsTheSample() {
+        model.openImage( photo ) ;
+        model.imageLoaded( doc( photo, 0x2A1BB3 ) ) ;
+        model.setValueView( true ) ;
+        model.sampleImage( 5, 5 ) ;
+        model.matchSample() ;
+        Target before = model.getTarget().get() ;
+
+        File saved = new File( "/photos/dusk-values3.png" ) ;
+        model.replaceImage( doc( saved, 0x404040 ) ) ;
+        ImageState s = model.getImageState().get() ;
+        assertEquals( saved, s.path() ) ;
+        assertTrue( s.valueView() ) ;
+        assertEquals( new ImageState.Pixel( 5, 5 ), s.sample() ) ;
+        assertEquals( "#404040", model.getImageSample().get().rgb().toHex() ) ;
+        assertSame( saved, model.getImageDocument().get().source() ) ;
+        assertEquals( before, model.getTarget().get() ) ;              // the target stays
+    }
+
+    @Test
+    public void withTheValueStudyOnTheEyedropperReadsTheGroupMedian() {
+        // Left half: a dark of mostly ultramarine with a few near-blacks; right half white
+        BufferedImage img = new BufferedImage( 40, 30, BufferedImage.TYPE_INT_RGB ) ;
+        for( int y = 0; y < 30; y++ ) for( int x = 0; x < 40; x++ ) {
+            img.setRGB( x, y, x >= 20 ? 0xFFFFFF : y < 4 ? 0x0A0A0A : 0x2A1BB3 ) ;
+        }
+        model.openImage( photo ) ;
+        model.imageLoaded( ImageDocument.of( photo, img ) ) ;
+        model.sampleImage( 5, 1 ) ;                                   // a near-black pixel
+        assertEquals( "#0A0A0A", model.getImageSample().get().rgb().toHex() ) ;
+        assertNull( model.getImageSample().get().valueGroup() ) ;
+
+        model.setValueStudy( 2 ) ;                                    // the sample is read again
+        assertEquals( 2, model.getImageState().get().valueStudy() ) ;
+        ImageSample s = model.getImageSample().get() ;
+        assertEquals( "#2A1BB3", s.rgb().toHex() ) ;                  // the dark group's median
+        assertEquals( "Dark (1 of 2)", s.valueGroup() ) ;
+        assertTrue( model.getTarget().isEmpty() ) ;                   // toggling doesn't set a target
+
+        model.matchSample() ;
+        assertEquals( "Value study: Dark (1 of 2) at 5, 1", model.getTarget().get().label() ) ;
+
+        model.sampleImage( 30, 10 ) ;
+        assertEquals( "#FFFFFF", model.getImageSample().get().rgb().toHex() ) ;
+        assertEquals( "Light (2 of 2)", model.getImageSample().get().valueGroup() ) ;
+
+        model.setValueStudy( 0 ) ;
+        model.sampleImage( 5, 1 ) ;
+        assertEquals( "#0A0A0A", model.getImageSample().get().rgb().toHex() ) ;
+    }
+
+    @Test
+    public void aNewImageKeepsTheValueStudy() {
+        model.openImage( photo ) ;
+        model.setValueStudy( 5 ) ;
+        model.openImage( new File( "/photos/other.jpg" ) ) ;
+        assertEquals( 5, model.getImageState().get().valueStudy() ) ;
+    }
 }

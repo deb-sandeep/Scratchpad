@@ -12,6 +12,7 @@ import com.sandy.scratchpad.colorstudio.ui.common.SectionPanel ;
 import com.sandy.scratchpad.colorstudio.ui.image.tools.CanvasTool ;
 import com.sandy.scratchpad.colorstudio.ui.image.tools.EyedropperTool ;
 import com.sandy.scratchpad.colorstudio.ui.image.tools.PanTool ;
+import com.sandy.scratchpad.colorstudio.image.filter.ValueStudy ;
 import com.sandy.scratchpad.colorstudio.ui.image.tools.ZoomTool ;
 
 import javax.imageio.ImageIO ;
@@ -53,14 +54,20 @@ import java.awt.event.KeyEvent ;
 import java.awt.image.BufferedImage ;
 import java.io.File ;
 import java.io.IOException ;
+import java.util.ArrayList ;
 import java.util.List ;
 import java.util.Locale ;
+import java.util.function.Consumer ;
 import java.util.prefs.Preferences ;
 
 /**
- * Column 2, top: the reference image. A tool rail (Pan, Zoom, Pick and the
- * Value view), the image in a scroll pane, and the sample readout. Loads
- * images in the background, from Open image…, a dropped file or a session.
+ * Column 2, top: the reference image. A tool rail (Pick, Pan, Zoom, then
+ * the Value study and Value view toggles), secondary toolbars as narrow
+ * columns to its right (the active tool's own, if it has one, and the value
+ * study's while it is on), the image in a scroll pane, and the sample readout.
+ * Loads images in the background, from Open image…, a dropped file or a
+ * session. Save image, Save image as… and Export image… write the raster
+ * being shown (the image, its value view or a value study).
  *
  * Its commands also make up the Image menu ({@link #buildMenu()}).
  */
@@ -82,15 +89,26 @@ public class ImagePanel extends SectionPanel {
     private final JLabel      loadingLabel = new JLabel( "", SwingConstants.CENTER ) ;
     private final JLabel      zoomLabel    = new JLabel( "—" ) ;
 
-    private final CanvasTool pan, zoom, pick ;
+    private final CanvasTool     pan, zoom, pick ;
+    private       CanvasTool     activeTool ;
+    private final ValueStudyBar  study ;     // on/off and the number of values are in the model's ImageState
 
-    private final Action openAction, closeAction, valueAction, matchAction ;
+    /** Secondary toolbars: narrow columns to the right of the tool rail (vertical space is scarce); hidden when there are none. */
+    private final JPanel optionsHolder = new JPanel() ;
+
+    private final Action openAction, closeAction, valueAction ;
+    private final Action saveAction, saveAsAction, exportAction, extractAction ;
     private final Action zoomInAction, zoomOutAction, fitAction ;
-    private final Action panAction, zoomToolAction, pickAction ;
+    private final Action panAction, zoomToolAction, pickAction, studyAction ;
+
+    private final List<Consumer<String>> statusListeners = new ArrayList<>() ;
 
     private SwingWorker<ImageDocument, Void>  loader ;
     private File                              loading ;
     private SwingWorker<BufferedImage, Void>  valueWorker ;
+    private SwingWorker<ValueStudy, Void>     studyWorker ;
+    private String                            studyWorkerKey ;   // what studyWorker is making
+    private SwingWorker<Void, Void>           saver ;
 
     /** Zoom and centre to show once the image has loaded (from a session); zoom 0 = fit. */
     private double[] pendingView ;
@@ -102,20 +120,30 @@ public class ImagePanel extends SectionPanel {
         pan  = new PanTool() ;
         zoom = new ZoomTool() ;
         pick = new EyedropperTool( model ) ;
+        study = new ValueStudyBar( prefs, this::studyLevelsChosen ) ;
 
         int menu = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx() ;
         openAction    = action( "Open image…",  KeyStroke.getKeyStroke( KeyEvent.VK_I, menu | InputEvent.SHIFT_DOWN_MASK ),
                                 "Open a reference photo (or drop an image file on this panel)", this::chooseImage ) ;
         closeAction   = action( "Close image",  null, "Take the image out of the session", model::clearImage ) ;
+        saveAction    = action( "Save image",   null, "Write the image as shown (e.g. the value study) over its file", this::saveImage ) ;
+        saveAsAction  = action( "Save image as…", null, "Write the image as shown to a new file and use that file from now on", this::saveImageAs ) ;
+        exportAction  = action( "Export image…", null, "Write a copy of the image as shown; the image in use doesn't change", this::exportImage ) ;
+        extractAction = action( "Extract palette…", null,
+                                "Find the supply paints that best mix the image's main colours, then add them to "
+                                + "the active palette or another open one, or open a new palette with them", this::extractPalette ) ;
         valueAction   = action( "Value view",   null, "Show the image in greys of the same lightness; samples keep their colour",
                                 () -> model.setValueView( !model.getImageState().map( ImageState::valueView ).orElse( false ) ) ) ;
-        matchAction   = action( "Match sample", null, "Make the sampled colour the target and find a mix for it", model::matchSample ) ;
         zoomInAction  = action( "Zoom in",      KeyStroke.getKeyStroke( KeyEvent.VK_EQUALS, menu ), null, () -> canvas.zoomStep( +1 ) ) ;
         zoomOutAction = action( "Zoom out",     KeyStroke.getKeyStroke( KeyEvent.VK_MINUS, menu ),  null, () -> canvas.zoomStep( -1 ) ) ;
         fitAction     = action( "Fit",          KeyStroke.getKeyStroke( KeyEvent.VK_0, menu ),      "Fit the whole image in the view", canvas::fitToView ) ;
         panAction      = toolAction( pan ) ;
         zoomToolAction = toolAction( zoom ) ;
         pickAction     = toolAction( pick ) ;
+        studyAction    = action( "Value study", null,
+                                 "Show the image in a few values (dark, midtone, light…), each the median colour of its group; "
+                                 + "works with any tool", () -> model.setValueStudy( studyOn() ? 0 : study.levels() ) ) ;
+        studyAction.putValue( Action.SELECTED_KEY, false ) ;
         valueAction.putValue( Action.SELECTED_KEY, false ) ;
 
         // Header: zoom controls, then open / close
@@ -125,13 +153,17 @@ public class ImagePanel extends SectionPanel {
         Icons.withIcon( openAction,     Glyph.OPEN_IMAGE ) ;
         Icons.withIcon( closeAction,    Glyph.CLOSE ) ;
         Icons.withIcon( valueAction,    Glyph.VALUE ) ;
-        Icons.withIcon( matchAction,    Glyph.TARGET ) ;
         Icons.withIcon( zoomInAction,   Glyph.ZOOM_IN ) ;
         Icons.withIcon( zoomOutAction,  Glyph.ZOOM_OUT ) ;
         Icons.withIcon( fitAction,      Glyph.FIT ) ;
         Icons.withIcon( panAction,      Glyph.PAN ) ;
         Icons.withIcon( zoomToolAction, Glyph.SEARCH ) ;
         Icons.withIcon( pickAction,     Glyph.EYEDROPPER ) ;
+        Icons.withIcon( studyAction,    Glyph.VALUE_STUDY ) ;
+        Icons.withIcon( saveAction,     Glyph.SAVE ) ;
+        Icons.withIcon( saveAsAction,   Glyph.SAVE_AS ) ;
+        Icons.withIcon( exportAction,   Glyph.EXPORT ) ;
+        Icons.withIcon( extractAction,  Glyph.EXTRACT_PALETTE ) ;
 
         addHeaderControl( small( zoomOutAction, Glyph.ZOOM_OUT ) ) ;
         addHeaderControl( zoomLabel ) ;
@@ -139,6 +171,10 @@ public class ImagePanel extends SectionPanel {
         addHeaderControl( small( fitAction, Glyph.FIT ) ) ;
         addHeaderControl( new JLabel( " " ) ) ;
         addHeaderControl( small( openAction, Glyph.OPEN_IMAGE ) ) ;
+        addHeaderControl( small( saveAction, Glyph.SAVE ) ) ;
+        addHeaderControl( small( saveAsAction, Glyph.SAVE_AS ) ) ;
+        addHeaderControl( small( exportAction, Glyph.EXPORT ) ) ;
+        addHeaderControl( small( extractAction, Glyph.EXTRACT_PALETTE ) ) ;
         addHeaderControl( small( closeAction, Glyph.CLOSE ) ) ;
 
         body.add( emptyCard(), CARD_EMPTY ) ;
@@ -150,6 +186,7 @@ public class ImagePanel extends SectionPanel {
         setTransferHandler( new FileDrop() ) ;
         canvas.setTransferHandler( getTransferHandler() ) ;
         canvas.addZoomListener( z -> zoomLabel.setText( Math.round( z * 100 ) + "%" ) ) ;
+        study.setSelectionListener( this::refreshOutline ) ;
         scroll.getViewport().addComponentListener( new ComponentAdapter() {
             @Override
             public void componentResized( ComponentEvent e ) {
@@ -161,34 +198,49 @@ public class ImagePanel extends SectionPanel {
         showState( model.getImageState().orElse( null ), model.getImageDocument().orElse( null ) ) ;
         model.addListener( e -> {
             if( e instanceof ModelEvent.ImageChanged c ) showState( c.state(), c.document() ) ;
-            else if( e instanceof ModelEvent.ImageSampleChanged s ) {
-                canvas.setSample( s.sample() ) ;
-                matchAction.setEnabled( s.sample() != null ) ;
-            }
+            else if( e instanceof ModelEvent.ImageSampleChanged s ) canvas.setSample( s.sample() ) ;
         } ) ;
-        matchAction.setEnabled( model.getImageSample().isPresent() ) ;
+    }
+
+    /**
+     * Puts the window's Maximize / Restore button at the end of the header.
+     * Its icon and tooltip follow the action, which the window keeps up to date.
+     */
+    public void addMaximizeButton( Action maximize ) {
+        JButton b = Icons.iconOnly( new JButton( maximize ), Glyph.MAXIMIZE ) ;
+        b.setIcon( (javax.swing.Icon) maximize.getValue( Action.SMALL_ICON ) ) ;
+        addHeaderControl( b ) ;
     }
 
     /** The Image menu: the same commands as the panel. */
     public JMenu buildMenu() {
         JMenu m = new JMenu( "Image" ) ;
         m.add( openAction ) ;
+        m.add( saveAction ) ;
+        m.add( saveAsAction ) ;
+        m.add( exportAction ) ;
         m.add( closeAction ) ;
         m.addSeparator() ;
+        m.add( extractAction ) ;
+        m.addSeparator() ;
         ButtonGroup tools = new ButtonGroup() ;
-        for( Action a : List.of( panAction, zoomToolAction, pickAction ) ) {
+        for( Action a : List.of( pickAction, panAction, zoomToolAction ) ) {
             JRadioButtonMenuItem item = new JRadioButtonMenuItem( a ) ;
             tools.add( item ) ;
             m.add( item ) ;
         }
+        m.add( new JCheckBoxMenuItem( studyAction ) ) ;
         m.add( new JCheckBoxMenuItem( valueAction ) ) ;
         m.addSeparator() ;
         m.add( zoomInAction ) ;
         m.add( zoomOutAction ) ;
         m.add( fitAction ) ;
-        m.addSeparator() ;
-        m.add( matchAction ) ;
         return m ;
+    }
+
+    /** Called with a short message for the status bar (e.g. after an export). */
+    public void addStatusListener( Consumer<String> l ) {
+        statusListeners.add( l ) ;
     }
 
     // ---------------- Session view (zoom and position) ----------------
@@ -218,6 +270,16 @@ public class ImagePanel extends SectionPanel {
     private void showState( ImageState state, ImageDocument doc ) {
         boolean has = state != null ;
         closeAction  .setEnabled( has ) ;
+        studyAction  .setEnabled( has ) ;
+        studyAction  .putValue( Action.SELECTED_KEY, has && state.studyOn() ) ;
+        if( has && state.studyOn() ) study.setLevels( state.valueStudy() ) ;
+        if( ( !has || !state.studyOn() ) && studyWorker != null ) {
+            studyWorker.cancel( false ) ;
+            studyWorker    = null ;
+            studyWorkerKey = null ;
+        }
+        updateOptionsBars() ;
+        updateSaveActions() ;
         valueAction  .setEnabled( has ) ;
         valueAction  .putValue( Action.SELECTED_KEY, has && state.valueView() ) ;
         zoomInAction .setEnabled( doc != null ) ;
@@ -227,6 +289,7 @@ public class ImagePanel extends SectionPanel {
         if( !has ) {
             cancelLoad() ;
             canvas.setDocument( null, null ) ;
+            refreshOutline() ;
             setSubtitle( "" ) ;
             zoomLabel.setText( "—" ) ;
             cards.show( body, CARD_EMPTY ) ;
@@ -240,12 +303,121 @@ public class ImagePanel extends SectionPanel {
         setSubtitle( String.format( Locale.ROOT, "%s · %d × %d px", doc.source().getName(), doc.width(), doc.height() ) ) ;
         canvas.setDocument( doc, shownImage( state, doc ) ) ;
         canvas.setSample( model.getImageSample().orElse( null ) ) ;
+        updateSaveActions() ;
         cards.show( body, CARD_IMAGE ) ;
         applyPendingView() ;
+        refreshOutline() ;
+    }
+
+    /** Shows what the image should look like now (after a tool, a setting or a background render changed it). */
+    private void refreshShown() {
+        ImageState    state = model.getImageState().orElse( null ) ;
+        ImageDocument doc   = model.getImageDocument().orElse( null ) ;
+        if( state == null || doc == null || canvas.getDocument() != doc ) return ;
+        canvas.setShown( shownImage( state, doc ) ) ;
+        updateSaveActions() ;
+        refreshOutline() ;
+    }
+
+    // ---------------- Value study outlines ----------------
+
+    private SwingWorker<byte[], Void> outliner ;
+    private String                       outlineKey ;   // what the overlay shows, or is being made for
+
+    /**
+     * Marks, over the image, where the chosen value-study swatches are: a
+     * thin line round each area and sparse dots inside. The mask is made in
+     * the background; the canvas draws it at screen resolution. Not part of
+     * the image: Save and Export leave it out.
+     */
+    private void refreshOutline() {
+        ImageState    state = model.getImageState().orElse( null ) ;
+        ImageDocument doc   = model.getImageDocument().orElse( null ) ;
+        java.util.Set<Integer> chosen = study.selectedGroups() ;
+        if( state == null || doc == null || !state.studyOn() || chosen.isEmpty() || canvas.getDocument() != doc ) {
+            if( outliner != null ) outliner.cancel( true ) ;
+            outliner   = null ;
+            outlineKey = null ;
+            canvas.setOverlayMask( null ) ;
+            return ;
+        }
+        ValueStudy vs = doc.valueStudyIfReady( state.valueStudy(), state.valueView() ).orElse( null ) ;
+        if( vs == null ) return ;   // being made; this runs again when it is ready
+
+        String key = System.identityHashCode( vs ) + "/" + chosen ;
+        if( key.equals( outlineKey ) ) return ;
+        if( outliner != null ) outliner.cancel( true ) ;
+        outlineKey = key ;
+        SwingWorker<byte[], Void> w = new SwingWorker<>() {
+            @Override
+            protected byte[] doInBackground() {
+                return vs.mask( chosen, this::isCancelled ) ;
+            }
+
+            @Override
+            protected void done() {
+                if( outliner != this ) return ;
+                outliner = null ;
+                if( isCancelled() || !key.equals( outlineKey ) ) return ;
+                try {
+                    byte[] m = get() ;
+                    if( m != null ) canvas.setOverlayMask( m ) ;
+                }
+                catch( Exception ignored ) {
+                    // keep what is shown
+                }
+            }
+        } ;
+        outliner = w ;
+        w.execute() ;
+    }
+
+    /**
+     * What to draw: the value study while it is on, else the original
+     * or the value view. Renders are made in the background the first time;
+     * meanwhile what is on screen stays (or, for a new image, the original).
+     */
+    private BufferedImage shownImage( ImageState state, ImageDocument doc ) {
+        if( state.studyOn() ) return studyImage( state, doc ) ;
+        return baseImage( state, doc ) ;
+    }
+
+    private BufferedImage studyImage( ImageState state, ImageDocument doc ) {
+        int     levels = state.valueStudy() ;
+        boolean grey   = state.valueView() ;
+        ValueStudy ready = doc.valueStudyIfReady( levels, grey ).orElse( null ) ;
+        if( ready != null ) {
+            study.showGroups( ready.groups() ) ;
+            return ready.image() ;
+        }
+        String key = System.identityHashCode( doc ) + "/" + levels + "/" + grey ;
+        if( studyWorker == null || !key.equals( studyWorkerKey ) ) {
+            if( studyWorker != null ) studyWorker.cancel( false ) ;
+            study.showGroups( null ) ;
+            studyWorkerKey = key ;
+            studyWorker = new SwingWorker<>() {
+                @Override
+                protected ValueStudy doInBackground() {
+                    return doc.valueStudy( levels, grey, this::isCancelled ).orElse( null ) ;
+                }
+
+                @Override
+                protected void done() {
+                    if( studyWorker == this ) {
+                        studyWorker    = null ;
+                        studyWorkerKey = null ;
+                    }
+                    if( !isCancelled() ) refreshShown() ;
+                }
+            } ;
+            studyWorker.execute() ;
+        }
+        BufferedImage now = canvas.getDocument() == doc ? canvas.getShown() : null ;
+        return now != null ? now : baseImage( state, doc ) ;
     }
 
     /** The original, or the value view (made in the background the first time). */
-    private BufferedImage shownImage( ImageState state, ImageDocument doc ) {
+    private BufferedImage baseImage( ImageState state, ImageDocument doc ) {
         if( !state.valueView() ) return doc.original() ;
         BufferedImage v = doc.valueImageIfReady().orElse( null ) ;
         if( v != null ) return v ;
@@ -259,10 +431,7 @@ public class ImagePanel extends SectionPanel {
                 @Override
                 protected void done() {
                     valueWorker = null ;
-                    ImageState now = model.getImageState().orElse( null ) ;
-                    if( now != null && now.valueView() && model.getImageDocument().orElse( null ) == doc ) {
-                        canvas.setShown( doc.valueImageIfReady().orElse( doc.original() ) ) ;
-                    }
+                    refreshShown() ;
                 }
             } ;
             valueWorker.execute() ;
@@ -328,7 +497,7 @@ public class ImagePanel extends SectionPanel {
                 File f = chooser.getSelectedFile() ;
                 rememberDir( f ) ;
                 ImageState s = model.getImageState().orElse( null ) ;
-                model.restoreImage( s != null ? new ImageState( f, s.valueView(), s.sample() ) : new ImageState( f, false, null ) ) ;
+                model.restoreImage( s != null ? s.withPath( f ) : new ImageState( f, false, null ) ) ;
                 return ;
             }
         }
@@ -392,16 +561,27 @@ public class ImagePanel extends SectionPanel {
             rail.add( Box.createVerticalStrut( 4 ) ) ;
         }
         rail.add( Box.createVerticalStrut( 8 ) ) ;
+        rail.add( railButton( studyAction ) ) ;
+        rail.add( Box.createVerticalStrut( 4 ) ) ;
         rail.add( railButton( valueAction ) ) ;
         rail.add( Box.createVerticalGlue() ) ;
 
         scroll.setBorder( BorderFactory.createEmptyBorder() ) ;
         scroll.getViewport().setScrollMode( javax.swing.JViewport.BLIT_SCROLL_MODE ) ;
 
+        optionsHolder.setLayout( new BoxLayout( optionsHolder, BoxLayout.X_AXIS ) ) ;
+        optionsHolder.setVisible( false ) ;
+        JPanel west = new JPanel() ;
+        west.setLayout( new BoxLayout( west, BoxLayout.X_AXIS ) ) ;
+        rail.setAlignmentY( Component.TOP_ALIGNMENT ) ;
+        optionsHolder.setAlignmentY( Component.TOP_ALIGNMENT ) ;
+        west.add( rail ) ;
+        west.add( optionsHolder ) ;
+
         JPanel p = new JPanel( new BorderLayout() ) ;
-        p.add( rail, BorderLayout.WEST ) ;
+        p.add( west, BorderLayout.WEST ) ;
         p.add( scroll, BorderLayout.CENTER ) ;
-        SampleReadout readout = new SampleReadout( model, matchAction ) ;
+        SampleReadout readout = new SampleReadout( model ) ;
         readout.setBorder( BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder( 1, 0, 0, 0, UIManager.getColor( "Component.borderColor" ) ),
                 readout.getBorder() ) ) ;
@@ -427,6 +607,7 @@ public class ImagePanel extends SectionPanel {
         if( "Pan".equals( name ) )  return Glyph.PAN ;
         if( "Zoom".equals( name ) ) return Glyph.SEARCH ;
         if( "Pick".equals( name ) ) return Glyph.EYEDROPPER ;
+        if( "Value study".equals( name ) ) return Glyph.VALUE_STUDY ;
         return Glyph.VALUE ;
     }
 
@@ -437,10 +618,175 @@ public class ImagePanel extends SectionPanel {
     }
 
     private void selectTool( CanvasTool tool ) {
+        activeTool = tool ;
         canvas.setTool( tool ) ;
         panAction     .putValue( Action.SELECTED_KEY, tool == pan ) ;
         zoomToolAction.putValue( Action.SELECTED_KEY, tool == zoom ) ;
         pickAction    .putValue( Action.SELECTED_KEY, tool == pick ) ;
+        updateOptionsBars() ;
+    }
+
+    /** A number of values was picked on the study's toolbar. */
+    private void studyLevelsChosen() {
+        if( studyOn() ) model.setValueStudy( study.levels() ) ;
+    }
+
+    /** True if the value study is on (it is a view, like the value view, so it works with any tool). */
+    private boolean studyOn() {
+        return model.getImageState().map( ImageState::studyOn ).orElse( false ) ;
+    }
+
+    /**
+     * The secondary toolbars, each a narrow column to the right of the tool
+     * rail, with a divider before each: the active tool's own (if any), then
+     * the value study's while it is on.
+     */
+    private void updateOptionsBars() {
+        optionsHolder.removeAll() ;
+        List<JComponent> bars = new ArrayList<>() ;
+        JComponent toolBar = activeTool == null ? null : activeTool.optionsBar() ;
+        if( toolBar != null ) bars.add( toolBar ) ;
+        if( studyOn() ) bars.add( study.component() ) ;
+        for( JComponent b : bars ) {
+            b.setAlignmentY( Component.TOP_ALIGNMENT ) ;
+            b.setBorder( BorderFactory.createCompoundBorder(
+                    BorderFactory.createMatteBorder( 0, 1, 0, 0, UIManager.getColor( "Component.borderColor" ) ),
+                    BorderFactory.createEmptyBorder( 6, 6, 6, 6 ) ) ) ;
+            optionsHolder.add( b ) ;
+        }
+        optionsHolder.setVisible( !bars.isEmpty() ) ;
+        optionsHolder.revalidate() ;
+        optionsHolder.repaint() ;
+    }
+
+    // ---------------- Save, Save as, Export ----------------
+
+    private void extractPalette() {
+        ImageDocument doc = model.getImageDocument().orElse( null ) ;
+        if( doc == null ) return ;
+        ExtractPaletteDialog.show( this, model, doc, prefs, msg -> statusListeners.forEach( l -> l.accept( msg ) ) ) ;
+    }
+
+    private void updateSaveActions() {
+        ImageDocument doc = model.getImageDocument().orElse( null ) ;
+        extractAction.setEnabled( doc != null ) ;
+        boolean ready = doc != null && canvas.getDocument() == doc && canvas.getShown() != null && saver == null ;
+        // Save needs something to save: the file already holds the original pixels
+        saveAction  .setEnabled( ready && canvas.getShown() != doc.original() ) ;
+        saveAsAction.setEnabled( ready ) ;
+        exportAction.setEnabled( ready ) ;
+    }
+
+    /** What is being shown, in words, for dialogs and file names. */
+    private String shownDescription( ImageDocument doc ) {
+        BufferedImage shown = canvas.getShown() ;
+        if( shown == doc.original() ) return "the image" ;
+        boolean grey = model.getImageState().map( ImageState::valueView ).orElse( false ) ;
+        if( studyOn() ) return "the " + ( grey ? "grey " : "" ) + "value study (" + study.levels() + " values)" ;
+        return "the value view" ;
+    }
+
+    /** A suffix for a new file's name that says what it holds, e.g. "-values3". */
+    private String shownSuffix( ImageDocument doc ) {
+        if( canvas.getShown() == doc.original() ) return "-copy" ;
+        if( studyOn() ) return "-values" + study.levels() ;
+        return "-value" ;
+    }
+
+    /** Writes what is shown over the image's own file, which then holds those pixels. */
+    private void saveImage() {
+        ImageDocument doc = model.getImageDocument().orElse( null ) ;
+        if( doc == null || canvas.getShown() == null ) return ;
+        File file = doc.source() ;
+        if( ImageDocument.formatFor( file ) == null ) {
+            saveImageAs() ;   // e.g. a .tif: can be read but not written
+            return ;
+        }
+        Object[] options = { "Save", "Cancel" } ;
+        int answer = JOptionPane.showOptionDialog( this,
+                "Replace the pixels of " + file.getName() + " with " + shownDescription( doc ) + "?\n"
+                + "The file is overwritten; this can't be undone.\n"
+                + "(Export image… writes a copy instead.)",
+                "Save image", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1] ) ;
+        if( answer != 0 ) return ;
+        write( canvas.getShown(), file, true ) ;
+    }
+
+    /** Writes what is shown to a new file, which becomes the image in use. */
+    private void saveImageAs() {
+        ImageDocument doc = model.getImageDocument().orElse( null ) ;
+        if( doc == null || canvas.getShown() == null ) return ;
+        File f = chooseTarget( "Save image as", doc ) ;
+        if( f != null ) write( canvas.getShown(), f, true ) ;
+    }
+
+    /** Writes a copy of what is shown; the image in use stays as it is. */
+    private void exportImage() {
+        ImageDocument doc = model.getImageDocument().orElse( null ) ;
+        if( doc == null || canvas.getShown() == null ) return ;
+        File f = chooseTarget( "Export image", doc ) ;
+        if( f != null ) write( canvas.getShown(), f, false ) ;
+    }
+
+    /** Asks for a file to write to (adding .png if no image type is given); null if cancelled. */
+    private File chooseTarget( String title, ImageDocument doc ) {
+        File src = doc.source() ;
+        String base = src.getName().replaceFirst( "\\.[^.]*$", "" ) ;
+        JFileChooser chooser = new JFileChooser( lastDir() ) ;
+        chooser.setDialogTitle( title ) ;
+        chooser.setFileFilter( new FileNameExtensionFilter( "PNG, JPEG, BMP or GIF image", ImageDocument.WRITABLE.toArray( new String[0] ) ) ) ;
+        chooser.setSelectedFile( new File( lastDir(), base + shownSuffix( doc ) + ".png" ) ) ;
+        if( chooser.showSaveDialog( this ) != JFileChooser.APPROVE_OPTION ) return null ;
+        File f = chooser.getSelectedFile() ;
+        if( ImageDocument.formatFor( f ) == null ) f = new File( f.getPath() + ".png" ) ;
+        if( f.exists() ) {
+            int answer = JOptionPane.showConfirmDialog( this, f.getName() + " already exists. Replace it?",
+                                                        title, JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE ) ;
+            if( answer != JOptionPane.OK_OPTION ) return null ;
+        }
+        rememberDir( f ) ;
+        return f ;
+    }
+
+    /**
+     * Writes the raster in the background. With {@code adopt}, the file and
+     * those pixels then become the image in use (keeping the zoom, position,
+     * value view and sample position).
+     */
+    private void write( BufferedImage raster, File file, boolean adopt ) {
+        if( saver != null ) return ;
+        saver = new SwingWorker<>() {
+            @Override
+            protected Void doInBackground() throws IOException {
+                ImageDocument.write( raster, file ) ;
+                return null ;
+            }
+
+            @Override
+            protected void done() {
+                saver = null ;
+                try {
+                    get() ;
+                }
+                catch( Exception e ) {
+                    updateSaveActions() ;
+                    Throwable cause = e.getCause() != null ? e.getCause() : e ;
+                    JOptionPane.showMessageDialog( ImagePanel.this, "Could not save the image:\n" + cause.getMessage(),
+                                                   StudioFrame.APP_NAME, JOptionPane.ERROR_MESSAGE ) ;
+                    return ;
+                }
+                if( adopt && model.getImageState().isPresent() ) {
+                    double[] view = captureView() ;
+                    if( view != null ) pendingView = view ;
+                    model.replaceImage( ImageDocument.of( file, raster ) ) ;
+                }
+                updateSaveActions() ;
+                String msg = ( adopt ? "Saved " : "Exported " ) + file.getName() ;
+                statusListeners.forEach( l -> l.accept( msg ) ) ;
+            }
+        } ;
+        updateSaveActions() ;
+        saver.execute() ;
     }
 
     private static Action action( String name, KeyStroke key, String tip, Runnable run ) {
