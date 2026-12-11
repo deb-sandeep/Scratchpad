@@ -102,6 +102,7 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
 
     private static final String PREF_LAYOUT         = "windowLayout" ;
     private static final String PREF_LAYOUT_SESSION = "windowLayoutSession" ;
+    private static final String PREF_TOOLBAR        = "toolBarVisible" ;
     private final java.util.prefs.Preferences prefs = java.util.prefs.Preferences.userNodeForPackage( StudioFrame.class ) ;
     private final StudioModel     model ;
     private       StudioToolBar   toolBar ;
@@ -138,6 +139,7 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
         JPanel content = new JPanel( new BorderLayout() ) ;
         toolBar = new StudioToolBar( actions ) ;
         content.add( toolBar, BorderLayout.NORTH ) ;
+        setToolBarVisible( prefs.getBoolean( PREF_TOOLBAR, true ) ) ;
         content.add( body, BorderLayout.CENTER ) ;
         StatusBar status = new StatusBar( model ) ;
         content.add( status, BorderLayout.SOUTH ) ;
@@ -216,6 +218,19 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
     @Override
     public void toggleImageMaximized() {
         setVisibility( visibility.maximized() ? visibility.restored() : visibility.maximizedImage() ) ;
+    }
+
+    /** Shows or hides the main toolbar; remembered as an app preference, not in the session. */
+    @Override
+    public void toggleToolBar() {
+        setToolBarVisible( !toolBar.isVisible() ) ;
+        prefs.putBoolean( PREF_TOOLBAR, toolBar.isVisible() ) ;
+    }
+
+    private void setToolBarVisible( boolean visible ) {
+        toolBar.setVisible( visible ) ;
+        actions.showToolBar( visible ) ;
+        toolBar.getParent().revalidate() ;
     }
 
     /** Which panels are showing, and whether the image is maximized. */

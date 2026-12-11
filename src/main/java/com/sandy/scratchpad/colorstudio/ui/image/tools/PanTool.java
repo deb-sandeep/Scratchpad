@@ -12,7 +12,7 @@ public class PanTool implements CanvasTool {
     private Point grabbed ;   // on screen, so the moving view doesn't feed back
 
     @Override public String name()    { return "Pan" ; }
-    @Override public String tooltip() { return "Pan: drag to move the image (the middle button pans with any tool)" ; }
+    @Override public String tooltip() { return "Pan: drag to move the image (Shift-drag or the middle button pans with any tool)" ; }
     @Override public Cursor cursor()  { return Cursor.getPredefinedCursor( Cursor.MOVE_CURSOR ) ; }
 
     @Override

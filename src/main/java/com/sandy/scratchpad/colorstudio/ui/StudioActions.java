@@ -38,7 +38,7 @@ public final class StudioActions {
         UNDO, REDO,
         THEME_LIGHT, THEME_DARK,
         PANEL_COLOUR_SPACE, PANEL_INSPECTOR, PANEL_IMAGE, PANEL_MIXING, PANEL_PALETTE,
-        SHOW_ALL_PANELS, MAXIMIZE_IMAGE,
+        SHOW_ALL_PANELS, MAXIMIZE_IMAGE, TOOLBAR,
         EXIT, ABOUT
     }
 
@@ -57,6 +57,7 @@ public final class StudioActions {
         void togglePanel( StudioPanel p ) ;
         void showAllPanels() ;
         void toggleImageMaximized() ;
+        void toggleToolBar() ;
     }
 
     private static final int MENU = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx() ;
@@ -151,6 +152,9 @@ public final class StudioActions {
         max.putValue( Action.SHORT_DESCRIPTION, "Hide the other panels and give the image the whole window" ) ;
         Icons.withIcon( max, Glyph.MAXIMIZE ) ;
         showPanels( PanelVisibility.ALL ) ;
+        Action bar = define( Id.TOOLBAR, "Main toolbar", null, host::toggleToolBar ) ;
+        bar.putValue( Action.SHORT_DESCRIPTION, "Show or hide the toolbar at the top of the window" ) ;
+        bar.putValue( Action.SELECTED_KEY, true ) ;
 
         define( Id.EXIT,  "Exit",                  key( KeyEvent.VK_Q, MENU ), host::requestExit ) ;
         define( Id.ABOUT, "About Color Studio",    null,                       host::showAbout ) ;
@@ -208,6 +212,11 @@ public final class StudioActions {
         max.putValue( Action.SHORT_DESCRIPTION, v.maximized() ? "Bring back the other panels"
                                                               : "Hide the other panels and give the image the whole window" ) ;
         max.putValue( Action.SMALL_ICON, Icons.of( v.maximized() ? Glyph.UNMAXIMIZE : Glyph.MAXIMIZE ) ) ;
+    }
+
+    /** Ticks Main toolbar in the View menu when the toolbar is showing. */
+    public void showToolBar( boolean visible ) {
+        get( Id.TOOLBAR ).putValue( Action.SELECTED_KEY, visible ) ;
     }
 
     // ---------------- Internals ----------------

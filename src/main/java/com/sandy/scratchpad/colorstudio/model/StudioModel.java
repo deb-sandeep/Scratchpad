@@ -642,7 +642,7 @@ public class StudioModel {
      * arrive later through {@link #imageLoaded}: the UI loads them.
      */
     public void openImage( File file ) {
-        restoreImage( image != null ? new ImageState( file, image.valueView(), image.valueStudy(), null )
+        restoreImage( image != null ? new ImageState( file, image.valueView(), image.valueStudy(), image.grid(), null )
                                     : new ImageState( file, false, null ) ) ;
     }
 
@@ -693,6 +693,13 @@ public class StudioModel {
     public void setValueView( boolean on ) {
         if( image == null || image.valueView() == on ) return ;
         image = image.withValueView( on ) ;
+        fire( new ModelEvent.ImageChanged( image, imageDoc ) ) ;
+    }
+
+    /** Shows or hides the grid over the image. Needs an image. */
+    public void setImageGrid( boolean grid ) {
+        if( image == null || image.grid() == grid ) return ;
+        image = image.withGrid( grid ) ;
         fire( new ModelEvent.ImageChanged( image, imageDoc ) ) ;
     }
 

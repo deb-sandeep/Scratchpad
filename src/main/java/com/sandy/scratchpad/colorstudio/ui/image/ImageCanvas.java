@@ -52,6 +52,7 @@ public class ImageCanvas extends JComponent implements Scrollable {
     private byte[]        overlayMask ;   // image pixels to outline and dot (e.g. value-study groups); null for none
     private BufferedImage overlayCache ;  // the last overlay drawn, and where
     private String        overlayCacheKey ;
+    private GridOptions   grid ;         // drawn over the image; null for none
     private double        zoom = 1 ;
     private boolean       fit  = true ;  // follow the viewport's size until the user zooms
     private CanvasTool    tool ;
@@ -120,6 +121,12 @@ public class ImageCanvas extends JComponent implements Scrollable {
         addMouseListener( mouse ) ;
         addMouseMotionListener( mouse ) ;
         addMouseWheelListener( mouse ) ;
+
+        // Trackpad pinch (macOS): zoom about the pointer, like ⌘ + scroll
+        PinchZoom.install( this, m -> {
+            if( doc == null ) return ;
+            zoomTo( zoom * Math.max( 0.5, 1 + m ), getMousePosition() ) ;   // no pointer over the canvas: the view's centre
+        } ) ;
     }
 
     // ---------------- Content ----------------
@@ -170,6 +177,13 @@ public class ImageCanvas extends JComponent implements Scrollable {
         overlayMask     = mask ;
         overlayCache    = null ;
         overlayCacheKey = null ;
+        repaint() ;
+    }
+
+    /** A grid to draw over the image (not part of it, so never saved); null for none. */
+    public void setGrid( GridOptions g ) {
+        if( java.util.Objects.equals( grid, g ) ) return ;
+        grid = g ;
         repaint() ;
     }
 
@@ -366,6 +380,7 @@ public class ImageCanvas extends JComponent implements Scrollable {
             startScaling() ;
         }
         paintOverlay( g, w, h ) ;
+        paintGrid( g, w, h ) ;
         paintSample( g ) ;
         g.dispose() ;
     }
@@ -384,6 +399,32 @@ public class ImageCanvas extends JComponent implements Scrollable {
             overlayCacheKey = key ;
         }
         g.drawImage( overlayCache, r.x, r.y, null ) ;
+    }
+
+    /**
+     * The grid: single-pixel lines splitting the image into equal columns
+     * and rows, in the chosen colour, so the cells keep the image's proportions at any zoom.
+     */
+    private void paintGrid( Graphics2D g, int w, int h ) {
+        if( grid == null || doc == null ) return ;
+        Graphics2D gg = (Graphics2D) g.create() ;
+        try {
+            gg.setRenderingHint( RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF ) ;
+            gg.setStroke( new BasicStroke( 1f ) ) ;
+            gg.setColor( grid.color() ) ;
+            int cols = grid.columns(), rows = grid.rows() ;
+            for( int i = 1; i < cols; i++ ) {
+                int x = (int) Math.round( w * i / (double) cols ) ;
+                gg.drawLine( x, 0, x, h - 1 ) ;
+            }
+            for( int i = 1; i < rows; i++ ) {
+                int y = (int) Math.round( h * i / (double) rows ) ;
+                gg.drawLine( 0, y, w - 1, y ) ;
+            }
+        }
+        finally {
+            gg.dispose() ;
+        }
     }
 
     private static final int TICK = 7 ;   // length of the marker's ticks

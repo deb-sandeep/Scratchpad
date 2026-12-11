@@ -41,6 +41,7 @@ public class StudioMenuBar extends JMenuBar {
             theme.add( item ) ;
         }
         view.add( theme ) ;
+        view.add( new JCheckBoxMenuItem( actions.get( Id.TOOLBAR ) ) ) ;
         view.addSeparator() ;
         for( StudioPanel p : StudioPanel.values() ) {
             view.add( new JCheckBoxMenuItem( actions.get( StudioActions.panelId( p ) ) ) ) ;

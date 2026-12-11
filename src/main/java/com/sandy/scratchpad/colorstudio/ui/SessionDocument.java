@@ -260,6 +260,7 @@ public class SessionDocument {
     private static SessionFile.ImageData imageData( ImageState s ) {
         return new SessionFile.ImageData( s.path().getAbsolutePath(), s.valueView(),
                                           s.studyOn() ? s.valueStudy() : null,
+                                          s.grid() ? Boolean.TRUE : null,
                                           s.sample() == null ? null : s.sample().x(),
                                           s.sample() == null ? null : s.sample().y() ) ;
     }
@@ -365,7 +366,8 @@ public class SessionDocument {
             ImageState.Pixel sample = img.sampleX() != null && img.sampleY() != null
                                       ? new ImageState.Pixel( img.sampleX(), img.sampleY() ) : null ;
             int study = img.valueStudy() == null ? 0 : Math.max( 2, Math.min( 9, img.valueStudy() ) ) ;
-            model.restoreImage( new ImageState( new File( img.path() ), img.valueView(), study, sample ) ) ;
+            boolean grid = Boolean.TRUE.equals( img.grid() ) ;
+            model.restoreImage( new ImageState( new File( img.path() ), img.valueView(), study, grid, sample ) ) ;
         }
     }
 

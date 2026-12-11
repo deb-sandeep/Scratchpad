@@ -124,6 +124,7 @@ public class SessionFileTest {
                                        + " \"sampleX\": 3, \"sampleY\": 4 } }" ) ;
         SessionFile.ImageData d = SessionFile.read( f ).image() ;
         assertNull( d.valueStudy() ) ;
+        assertNull( d.grid() ) ;
         assertTrue( d.valueView() ) ;
         assertEquals( Integer.valueOf( 3 ), d.sampleX() ) ;
     }

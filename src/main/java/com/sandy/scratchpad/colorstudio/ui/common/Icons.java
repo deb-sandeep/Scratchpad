@@ -35,7 +35,8 @@ public final class Icons {
         EYEDROPPER, PAN, VALUE, TARGET, LOCATE,
         TRASH, LIST, RESTORE, STOP, ADD_TO_PALETTE,
         ADD_TO_MIX, CHECK, SAVE_AS_NEW, RESET, MAXIMIZE,
-        UNMAXIMIZE, SAVE_AS, REMOVE_FROM_PALETTE, VALUE_STUDY, EXPORT, EXTRACT_PALETTE
+        UNMAXIMIZE, SAVE_AS, REMOVE_FROM_PALETTE, VALUE_STUDY, EXPORT, EXTRACT_PALETTE,
+        GRID
     }
 
     private Icons() {}
@@ -355,6 +356,13 @@ public final class Icons {
                 g.setColor( ink ) ;
                 break ;
             }
+            case GRID:            // a frame split into thirds
+                g.draw( new RoundRectangle2D.Double( 1.5, 1.5, 13, 13, 2, 2 ) ) ;
+                g.draw( new Line2D.Double( 5.8, 1.5, 5.8, 14.5 ) ) ;
+                g.draw( new Line2D.Double( 10.2, 1.5, 10.2, 14.5 ) ) ;
+                g.draw( new Line2D.Double( 1.5, 5.8, 14.5, 5.8 ) ) ;
+                g.draw( new Line2D.Double( 1.5, 10.2, 14.5, 10.2 ) ) ;
+                break ;
             case EXTRACT_PALETTE:  // a picture above a row of three paint dots
                 g.draw( new RoundRectangle2D.Double( 1.5, 1.5, 13, 8.5, 2, 2 ) ) ;
                 polyline( g, 2.2, 9.2, 5.5, 5.5, 8, 8, 10, 6, 13.8, 9.2 ) ;

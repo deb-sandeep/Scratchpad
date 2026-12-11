@@ -206,4 +206,27 @@ public class SessionRoundTripTest {
         assertFalse( s.withoutPresentation().equals( off.withoutPresentation() ) ) ;
         assertNull( off.image().valueStudy() ) ;
     }
+
+    @Test
+    public void whetherTheGridShowsIsPartOfTheSession() throws Exception {
+        StudioModel a = newModel() ;
+        File photo = new File( root, "grid.png" ) ;
+        a.openImage( photo ) ;
+        a.setImageGrid( true ) ;
+        SessionFile.Session s = SessionDocument.capture( a ) ;
+        assertEquals( Boolean.TRUE, s.image().grid() ) ;
+
+        StudioModel b = newModel() ;
+        SessionDocument.restore( b, SessionFile.read( write( s ) ) ) ;
+        assertTrue( b.getImageState().get().grid() ) ;
+
+        a.setImageGrid( false ) ;   // hiding it is an unsaved change, and is written as absent
+        SessionFile.Session off = SessionDocument.capture( a ) ;
+        assertFalse( s.withoutPresentation().equals( off.withoutPresentation() ) ) ;
+        assertNull( off.image().grid() ) ;
+
+        a.setImageGrid( true ) ;
+        a.openImage( new File( root, "other.png" ) ) ;   // another image keeps the grid showing
+        assertTrue( a.getImageState().get().grid() ) ;
+    }
 }

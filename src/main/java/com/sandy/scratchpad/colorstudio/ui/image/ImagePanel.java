@@ -62,9 +62,10 @@ import java.util.prefs.Preferences ;
 
 /**
  * Column 2, top: the reference image. A tool rail (Pick, Pan, Zoom, then
- * the Value study and Value view toggles), secondary toolbars as narrow
+ * the Value study, Value view and Grid toggles), secondary toolbars as narrow
  * columns to its right (the active tool's own, if it has one, and the value
  * study's while it is on), the image in a scroll pane, and the sample readout.
+ * The grid's columns, rows and colour are app preferences, set with Grid options….
  * Loads images in the background, from Open image…, a dropped file or a
  * session. Save image, Save image as… and Export image… write the raster
  * being shown (the image, its value view or a value study).
@@ -92,6 +93,7 @@ public class ImagePanel extends SectionPanel {
     private final CanvasTool     pan, zoom, pick ;
     private       CanvasTool     activeTool ;
     private final ValueStudyBar  study ;     // on/off and the number of values are in the model's ImageState
+    private       GridOptions    gridOptions ;   // app preferences; whether the grid shows is in the model's ImageState
 
     /** Secondary toolbars: narrow columns to the right of the tool rail (vertical space is scarce); hidden when there are none. */
     private final JPanel optionsHolder = new JPanel() ;
@@ -99,7 +101,7 @@ public class ImagePanel extends SectionPanel {
     private final Action openAction, closeAction, valueAction ;
     private final Action saveAction, saveAsAction, exportAction, extractAction ;
     private final Action zoomInAction, zoomOutAction, fitAction ;
-    private final Action panAction, zoomToolAction, pickAction, studyAction ;
+    private final Action panAction, zoomToolAction, pickAction, studyAction, gridAction, gridOptionsAction ;
 
     private final List<Consumer<String>> statusListeners = new ArrayList<>() ;
 
@@ -121,6 +123,7 @@ public class ImagePanel extends SectionPanel {
         zoom = new ZoomTool() ;
         pick = new EyedropperTool( model ) ;
         study = new ValueStudyBar( prefs, this::studyLevelsChosen ) ;
+        gridOptions = GridOptions.load( prefs ) ;
 
         int menu = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx() ;
         openAction    = action( "Open image…",  KeyStroke.getKeyStroke( KeyEvent.VK_I, menu | InputEvent.SHIFT_DOWN_MASK ),
@@ -143,7 +146,12 @@ public class ImagePanel extends SectionPanel {
         studyAction    = action( "Value study", null,
                                  "Show the image in a few values (dark, midtone, light…), each the median colour of its group; "
                                  + "works with any tool", () -> model.setValueStudy( studyOn() ? 0 : study.levels() ) ) ;
+        gridAction     = action( "Grid", KeyStroke.getKeyStroke( KeyEvent.VK_G, menu | InputEvent.SHIFT_DOWN_MASK ),
+                                 "Draw evenly spaced lines over the image, for transferring a drawing; "
+                                 + "set its columns, rows and colour in Grid options…. Not saved into the image", this::toggleGrid ) ;
+        gridOptionsAction = action( "Grid options…", null, "Choose how many columns and rows the grid has, and its colour", this::editGridOptions ) ;
         studyAction.putValue( Action.SELECTED_KEY, false ) ;
+        gridAction .putValue( Action.SELECTED_KEY, false ) ;
         valueAction.putValue( Action.SELECTED_KEY, false ) ;
 
         // Header: zoom controls, then open / close
@@ -160,6 +168,7 @@ public class ImagePanel extends SectionPanel {
         Icons.withIcon( zoomToolAction, Glyph.SEARCH ) ;
         Icons.withIcon( pickAction,     Glyph.EYEDROPPER ) ;
         Icons.withIcon( studyAction,    Glyph.VALUE_STUDY ) ;
+        Icons.withIcon( gridAction,     Glyph.GRID ) ;
         Icons.withIcon( saveAction,     Glyph.SAVE ) ;
         Icons.withIcon( saveAsAction,   Glyph.SAVE_AS ) ;
         Icons.withIcon( exportAction,   Glyph.EXPORT ) ;
@@ -231,6 +240,8 @@ public class ImagePanel extends SectionPanel {
         }
         m.add( new JCheckBoxMenuItem( studyAction ) ) ;
         m.add( new JCheckBoxMenuItem( valueAction ) ) ;
+        m.add( new JCheckBoxMenuItem( gridAction ) ) ;
+        m.add( gridOptionsAction ) ;
         m.addSeparator() ;
         m.add( zoomInAction ) ;
         m.add( zoomOutAction ) ;
@@ -278,6 +289,9 @@ public class ImagePanel extends SectionPanel {
             studyWorker    = null ;
             studyWorkerKey = null ;
         }
+        gridAction   .setEnabled( has ) ;
+        gridAction   .putValue( Action.SELECTED_KEY, has && state.grid() ) ;
+        canvas.setGrid( has && state.grid() ? gridOptions : null ) ;
         updateOptionsBars() ;
         updateSaveActions() ;
         valueAction  .setEnabled( has ) ;
@@ -564,6 +578,8 @@ public class ImagePanel extends SectionPanel {
         rail.add( railButton( studyAction ) ) ;
         rail.add( Box.createVerticalStrut( 4 ) ) ;
         rail.add( railButton( valueAction ) ) ;
+        rail.add( Box.createVerticalStrut( 4 ) ) ;
+        rail.add( railButton( gridAction ) ) ;
         rail.add( Box.createVerticalGlue() ) ;
 
         scroll.setBorder( BorderFactory.createEmptyBorder() ) ;
@@ -608,6 +624,7 @@ public class ImagePanel extends SectionPanel {
         if( "Zoom".equals( name ) ) return Glyph.SEARCH ;
         if( "Pick".equals( name ) ) return Glyph.EYEDROPPER ;
         if( "Value study".equals( name ) ) return Glyph.VALUE_STUDY ;
+        if( "Grid".equals( name ) ) return Glyph.GRID ;
         return Glyph.VALUE ;
     }
 
@@ -631,6 +648,20 @@ public class ImagePanel extends SectionPanel {
         if( studyOn() ) model.setValueStudy( study.levels() ) ;
     }
 
+    private void toggleGrid() {
+        model.getImageState().ifPresent( s -> model.setImageGrid( !s.grid() ) ) ;
+    }
+
+    /** Grid options…: changes show on the image as they are made; OK keeps them as app preferences. */
+    private void editGridOptions() {
+        GridOptions chosen = GridOptionsDialog.show( this, gridOptions, o -> {
+            if( model.getImageState().map( ImageState::grid ).orElse( false ) ) canvas.setGrid( o ) ;
+        } ) ;
+        if( chosen == null ) return ;
+        gridOptions = chosen ;
+        gridOptions.save( prefs ) ;
+    }
+
     /** True if the value study is on (it is a view, like the value view, so it works with any tool). */
     private boolean studyOn() {
         return model.getImageState().map( ImageState::studyOn ).orElse( false ) ;
@@ -642,11 +673,12 @@ public class ImagePanel extends SectionPanel {
      * the value study's while it is on.
      */
     private void updateOptionsBars() {
-        optionsHolder.removeAll() ;
         List<JComponent> bars = new ArrayList<>() ;
         JComponent toolBar = activeTool == null ? null : activeTool.optionsBar() ;
         if( toolBar != null ) bars.add( toolBar ) ;
         if( studyOn() ) bars.add( study.component() ) ;
+        if( bars.equals( List.of( optionsHolder.getComponents() ) ) ) return ;   // e.g. a spinner being clicked: leave it in place
+        optionsHolder.removeAll() ;
         for( JComponent b : bars ) {
             b.setAlignmentY( Component.TOP_ALIGNMENT ) ;
             b.setBorder( BorderFactory.createCompoundBorder(
