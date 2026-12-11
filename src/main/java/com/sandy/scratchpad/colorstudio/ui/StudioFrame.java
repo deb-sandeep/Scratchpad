@@ -36,17 +36,19 @@ import java.util.Map ;
 import java.util.Set ;
 
 /**
- * The main window: menu bar, toolbar, three resizable columns, status bar.
+ * The main window: menu bar, two resizable columns, status bar.
+ * The image has the right column's full width; mixing and the custom
+ * palette share one row under it.
  *
  * <pre>
- *  ┌──────────────┬────────────┬───────────┐
- *  │              │ Image      │           │
- *  │ Colour space │            │           │
- *  │              ├────────────┤  Custom   │
- *  ├──────────────┤ Mixing     │  palette  │
- *  │ Inspector    │            │           │
- *  └──────────────┴────────────┴───────────┘
- *     ~40%            ~35%        320 px
+ *  ┌──────────────┬────────────────────────┐
+ *  │              │ Image                  │
+ *  │ Colour space │                        │
+ *  │              ├─────────────┬──────────┤
+ *  ├──────────────┤ Mixing      │ Custom   │
+ *  │ Inspector    │             │ palette  │
+ *  └──────────────┴─────────────┴──────────┘
+ *     ~40%                         320 px
  * </pre>
  *
  * Any panel can be hidden from the View menu, and the image can be
@@ -68,10 +70,10 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
     private static final int    INSPECTOR_HEIGHT = 150 ;
 
     // Rebuilt whenever panels are shown or hidden; null while one side of the split is hidden
-    private JSplitPane outerSplit ;   // column 1 | (columns 2 + 3)
-    private JSplitPane innerSplit ;   // column 2 | column 3 (custom palette)
+    private JSplitPane outerSplit ;   // column 1 | column 2
+    private JSplitPane innerSplit ;   // the row under the image: mixing | custom palette
     private JSplitPane col1Split ;    // colour space / inspector
-    private JSplitPane col2Split ;    // image / mixing
+    private JSplitPane col2Split ;    // image / (mixing | custom palette)
 
     private final Map<StudioPanel, JComponent> panels = new EnumMap<>( StudioPanel.class ) ;
     private final Set<StudioPanel> staleTheme = EnumSet.noneOf( StudioPanel.class ) ;   // hidden while the theme changed
@@ -82,7 +84,8 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
 
     /**
      * The panel sizes, in the units a session saves them: column 1's and the
-     * image's shares are fractions; the palette column and the inspector are pixels.
+     * image's shares are fractions (the image's of column 2's height); the
+     * palette's width (in the row under the image) and the inspector's height are pixels.
      */
     private record Sizes( double column1Fraction, int column3Width, int inspectorHeight, double imageFraction ) {
 
@@ -102,10 +105,8 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
 
     private static final String PREF_LAYOUT         = "windowLayout" ;
     private static final String PREF_LAYOUT_SESSION = "windowLayoutSession" ;
-    private static final String PREF_TOOLBAR        = "toolBarVisible" ;
     private final java.util.prefs.Preferences prefs = java.util.prefs.Preferences.userNodeForPackage( StudioFrame.class ) ;
     private final StudioModel     model ;
-    private       StudioToolBar   toolBar ;
     private       Autosave        autosave ;
     private final ThemeManager    themes ;
     private       ImagePanel      imagePanel ;
@@ -138,9 +139,6 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
         arrangePanels() ;
 
         JPanel content = new JPanel( new BorderLayout() ) ;
-        toolBar = new StudioToolBar( actions ) ;
-        content.add( toolBar, BorderLayout.NORTH ) ;
-        setToolBarVisible( prefs.getBoolean( PREF_TOOLBAR, true ) ) ;
         content.add( body, BorderLayout.CENTER ) ;
         StatusBar status = new StatusBar( model ) ;
         content.add( status, BorderLayout.SOUTH ) ;
@@ -156,6 +154,19 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
             if( e instanceof ModelEvent.PaletteDocumentChanged ) showDocument() ;
         } ) ;
         sessionDoc.addListener( this::showDocument ) ;
+
+        // Edit → Undo follows the part of the window being worked on: a press in the image
+        // panel points it at the image's operations, a press in any other panel at the palette
+        java.awt.Toolkit.getDefaultToolkit().addAWTEventListener( ev -> {
+            if( ev.getID() != java.awt.event.MouseEvent.MOUSE_PRESSED ) return ;
+            if( !( ev.getSource() instanceof java.awt.Component c ) || javax.swing.SwingUtilities.getWindowAncestor( c ) != this ) return ;
+            for( StudioPanel p : StudioPanel.values() ) {
+                if( javax.swing.SwingUtilities.isDescendingFrom( c, panels.get( p ) ) ) {
+                    model.setUndoTarget( p == StudioPanel.IMAGE ? StudioModel.UndoTarget.IMAGE : StudioModel.UndoTarget.PALETTE ) ;
+                    return ;
+                }
+            }
+        }, java.awt.AWTEvent.MOUSE_EVENT_MASK ) ;
 
         setDefaultCloseOperation( DO_NOTHING_ON_CLOSE ) ;
         addWindowListener( new WindowAdapter() {
@@ -219,19 +230,6 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
     @Override
     public void toggleImageMaximized() {
         setVisibility( visibility.maximized() ? visibility.restored() : visibility.maximizedImage() ) ;
-    }
-
-    /** Shows or hides the main toolbar; remembered as an app preference, not in the session. */
-    @Override
-    public void toggleToolBar() {
-        setToolBarVisible( !toolBar.isVisible() ) ;
-        prefs.putBoolean( PREF_TOOLBAR, toolBar.isVisible() ) ;
-    }
-
-    private void setToolBarVisible( boolean visible ) {
-        toolBar.setVisible( visible ) ;
-        actions.showToolBar( visible ) ;
-        toolBar.getParent().revalidate() ;
     }
 
     /** Which panels are showing, and whether the image is maximized. */
@@ -330,7 +328,7 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
 
     /**
      * The title shows the session and the palette, each marked when unsaved;
-     * the toolbar shows the session; macOS marks the close button if either is unsaved.
+     * macOS marks the close button if either is unsaved.
      */
     private void showDocument() {
         boolean paletteDirty = model.isPaletteDirty() ;
@@ -339,7 +337,6 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
                   + " · palette " + model.getPaletteName() + ( paletteDirty ? " (unsaved)" : "" ) ) ;
         boolean anyPaletteDirty = model.getOpenPalettes().stream().anyMatch( StudioModel.OpenPaletteInfo::dirty ) ;
         getRootPane().putClientProperty( "Window.documentModified", anyPaletteDirty || sessionDirty ) ;
-        if( toolBar != null ) toolBar.setSessionName( sessionDoc.getName(), sessionDirty ) ;
     }
 
     /**
@@ -350,14 +347,15 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
     private void arrangePanels() {
         JComponent col1 = pair( StudioPanel.COLOUR_SPACE, StudioPanel.INSPECTOR ) ;
         col1Split = col1 instanceof JSplitPane sp ? sp : null ;
-        JComponent col2 = pair( StudioPanel.IMAGE, StudioPanel.MIXING ) ;
-        col2Split = col2 instanceof JSplitPane sp ? sp : null ;
-        JComponent col3 = shown( StudioPanel.PALETTE ) ;
-
-        innerSplit = col2 != null && col3 != null ? horizontal( col2, col3, 1.0 ) : null ;   // column 3 keeps its width on resize
-        JComponent right = innerSplit != null ? innerSplit : col2 != null ? col2 : col3 ;
+        // Column 2: the image across its full width, over a row of mixing | custom palette
+        JComponent mixing = shown( StudioPanel.MIXING ), palette = shown( StudioPanel.PALETTE ) ;
+        innerSplit = mixing != null && palette != null ? horizontal( mixing, palette, 1.0 ) : null ;   // the palette keeps its width on resize
+        JComponent row   = innerSplit != null ? innerSplit : mixing != null ? mixing : palette ;
+        JComponent image = shown( StudioPanel.IMAGE ) ;
+        col2Split = image != null && row != null ? vertical( image, row, 0.55 ) : null ;
+        JComponent right = col2Split != null ? col2Split : image != null ? image : row ;
         outerSplit = col1 != null && right != null
-                     ? horizontal( col1, right, right == col3 ? 1.0 : 0.5 ) : null ;   // a lone palette column keeps its width
+                     ? horizontal( col1, right, right == palette ? 1.0 : 0.5 ) : null ;   // a lone palette keeps its width
         JComponent root = outerSplit != null ? outerSplit : col1 != null ? col1 : right ;
 
         for( StudioPanel p : visibility.visible() ) {
@@ -384,7 +382,7 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
         return visibility.isVisible( p ) ? panels.get( p ) : null ;
     }
 
-    /** True if the outer split's right side is the palette column alone (column 2 hidden). */
+    /** True if the outer split's right side is the palette alone (image and mixing hidden). */
     private boolean outerHoldsPaletteOnly() {
         return outerSplit != null && outerSplit.getRightComponent() == panels.get( StudioPanel.PALETTE ) ;
     }
@@ -419,6 +417,10 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
                                            : (int)( w * sizes.column1Fraction() ) ) ;
             outerSplit.validate() ;
         }
+        if( col2Split != null ) {
+            col2Split.setDividerLocation( sizes.imageFraction() ) ;
+            col2Split.validate() ;
+        }
         if( innerSplit != null ) {
             innerSplit.setDividerLocation( Math.max( 200, innerSplit.getWidth() - sizes.column3Width() - innerSplit.getDividerSize() ) ) ;
             innerSplit.validate() ;
@@ -426,7 +428,6 @@ public class StudioFrame extends JFrame implements StudioActions.Host, SessionDo
         if( col1Split != null ) {
             col1Split.setDividerLocation( Math.max( 200, col1Split.getHeight() - sizes.inspectorHeight() - col1Split.getDividerSize() ) ) ;
         }
-        if( col2Split != null ) col2Split.setDividerLocation( sizes.imageFraction() ) ;
     }
 
     private static JSplitPane horizontal( JComponent left, JComponent right, double resizeWeight ) {

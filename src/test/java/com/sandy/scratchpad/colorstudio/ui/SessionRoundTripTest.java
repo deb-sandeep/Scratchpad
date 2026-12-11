@@ -235,7 +235,7 @@ public class SessionRoundTripTest {
         StudioModel a = newModel() ;
         File photo = new File( root, "crop.png" ) ;
         a.restoreImage( new com.sandy.scratchpad.colorstudio.model.ImageState(
-                photo, false, 0, false, new com.sandy.scratchpad.colorstudio.model.ImageState.Crop( 3, 4, 50, 60 ), null ) ) ;
+                photo, false, 0, false, new com.sandy.scratchpad.colorstudio.image.pipeline.ImageOp.Crop( 3, 4, 50, 60 ), null ) ) ;
         SessionFile.Session s = SessionDocument.capture( a ) ;
         assertEquals( new SessionFile.CropData( 3, 4, 50, 60 ), s.image().crop() ) ;
 
@@ -260,5 +260,48 @@ public class SessionRoundTripTest {
         SessionFile.Session off = SessionDocument.capture( a ) ;
         assertFalse( s.withoutPresentation().equals( off.withoutPresentation() ) ) ;
         assertNull( off.image().lineSketch() ) ;
+    }
+
+    @Test
+    public void theOperationsArePartOfTheSession() throws Exception {
+        StudioModel a = newModel() ;
+        File photo = new File( root, "ops.png" ) ;
+        com.sandy.scratchpad.colorstudio.image.pipeline.Pipeline p =
+                com.sandy.scratchpad.colorstudio.image.pipeline.Pipeline.EMPTY
+                        .withCrop( new com.sandy.scratchpad.colorstudio.image.pipeline.ImageOp.Crop( 1, 2, 30, 40 ) )
+                        .with( new com.sandy.scratchpad.colorstudio.image.pipeline.ImageOp.GlobalBlur( 2.5 ) )
+                        .with( new com.sandy.scratchpad.colorstudio.image.pipeline.ImageOp.RegionPixelate(
+                                new com.sandy.scratchpad.colorstudio.image.region.Region.Rect( 3, 4, 5, 6 ), 8 ) )
+                        .with( new com.sandy.scratchpad.colorstudio.image.pipeline.ImageOp.RegionBlur(
+                                new com.sandy.scratchpad.colorstudio.image.region.Region.Lasso( java.util.List.of(
+                                        new com.sandy.scratchpad.colorstudio.image.region.Region.Point( 0, 0 ),
+                                        new com.sandy.scratchpad.colorstudio.image.region.Region.Point( 9, 0 ),
+                                        new com.sandy.scratchpad.colorstudio.image.region.Region.Point( 0, 9 ) ) ), 3 ) ) ;
+        a.restoreImage( new com.sandy.scratchpad.colorstudio.model.ImageState( photo, false, 0, false, p, 0, null ) ) ;
+        SessionFile.Session s = SessionDocument.capture( a ) ;
+        assertEquals( new SessionFile.CropData( 1, 2, 30, 40 ), s.image().crop() ) ;
+        assertEquals( 3, s.image().ops().size() ) ;
+        assertEquals( new SessionFile.OpData( "pixelate", null, 8, new SessionFile.RegionData( java.util.List.of( 3, 4, 5, 6 ), null ) ),
+                      s.image().ops().get( 1 ) ) ;
+
+        StudioModel b = newModel() ;
+        SessionDocument.restore( b, SessionFile.read( write( s ) ) ) ;
+        assertEquals( p, b.getImageState().get().pipeline() ) ;
+
+        a.restoreImage( a.getImageState().get().withPipeline( p.cropOnly() ) ) ;   // fewer operations: an unsaved change
+        assertFalse( s.withoutPresentation().equals( SessionDocument.capture( a ).withoutPresentation() ) ) ;
+        assertNull( SessionDocument.capture( a ).image().ops() ) ;
+    }
+
+    @Test
+    public void unreadableOperationsAreLeftOut() {
+        java.util.List<SessionFile.OpData> ops = java.util.List.of(
+                new SessionFile.OpData( "blur", 99.0, null, null ),                  // σ out of range
+                new SessionFile.OpData( "sharpen", 2.0, null, null ),                // unknown
+                new SessionFile.OpData( "pixelate", null, 6, new SessionFile.RegionData( java.util.List.of( 1, 2 ), null ) ),
+                new SessionFile.OpData( "pixelate", null, null, null ),              // no block
+                new SessionFile.OpData( "blur", 1.0, null, null ) ) ;
+        assertEquals( java.util.List.of( new com.sandy.scratchpad.colorstudio.image.pipeline.ImageOp.GlobalBlur( 1 ) ),
+                      SessionDocument.pipeline( null, ops ).ops() ) ;
     }
 }

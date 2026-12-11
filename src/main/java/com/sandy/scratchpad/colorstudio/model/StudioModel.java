@@ -3,6 +3,10 @@ package com.sandy.scratchpad.colorstudio.model;
 import com.sandy.scratchpad.colorstudio.colorwheel.RgbColor ;
 import com.sandy.scratchpad.colorstudio.image.ImageDocument ;
 import com.sandy.scratchpad.colorstudio.image.filter.ValueStudy ;
+import com.sandy.scratchpad.colorstudio.image.pipeline.ImageOp ;
+import com.sandy.scratchpad.colorstudio.image.pipeline.Pipeline ;
+import com.sandy.scratchpad.colorstudio.image.region.Region ;
+import com.sandy.scratchpad.colorstudio.model.command.ImageEditCommand ;
 import com.sandy.scratchpad.colorstudio.colorwheel.WheelPoint ;
 import com.sandy.scratchpad.colorstudio.colorwheel.palette.PaletteColor ;
 import com.sandy.scratchpad.colorstudio.colorwheel.palette.PaletteManager ;
@@ -25,6 +29,7 @@ import com.sandy.scratchpad.colorstudio.model.command.PaletteEditCommand ;
 import com.sandy.scratchpad.colorstudio.model.event.ModelEvent ;
 import com.sandy.scratchpad.colorstudio.model.event.ModelListener ;
 
+import java.awt.Rectangle ;
 import java.io.File ;
 import java.util.ArrayList ;
 import java.util.Collections ;
@@ -81,8 +86,12 @@ public class StudioModel {
     private boolean        restoring       = false ;
 
     private ImageState     image          = null ;   // which image, value view, sample position
-    private ImageDocument  imageDoc       = null ;   // its pixels in use (cropped, if there is a crop), once loaded
-    private ImageDocument  imageFull      = null ;   // the file's pixels, uncropped
+    private ImageDocument  imageDoc       = null ;   // its pixels in use (the operations' result, or the last one), once loaded
+    private ImageDocument  imageFull      = null ;   // the file's pixels, before any operation
+    private Pipeline       imageShows     = null ;   // the operations imageDoc is the result of
+    private Region         imageSelection = null ;   // file pixels; Blur and Pixelate apply to it
+    private final CommandStack imageCommands = new CommandStack( e -> fireUndoState() ) ;
+    private UndoTarget     undoTarget     = UndoTarget.PALETTE ;
     private ImageSample    imageSample    = null ;
     private SearchSettings searchSettings = SearchSettings.DEFAULT ;
     private List<OptimalMixSearch.Result> searchResults = List.of() ;
@@ -105,8 +114,39 @@ public class StudioModel {
 
     // ---------------- Commands ----------------
 
+    /** The active palette's undo history. */
     public CommandStack getCommands() {
         return commands() ;
+    }
+
+    /** Which undo history Edit → Undo / Redo work on. */
+    public enum UndoTarget { PALETTE, IMAGE }
+
+    /**
+     * The undo history Edit → Undo / Redo work on: the image operations'
+     * after an image edit or while the image is being worked on, else the
+     * active palette's. If the chosen one has nothing to undo or redo, the
+     * other.
+     */
+    public CommandStack getUndoStack() {
+        CommandStack want  = undoTarget == UndoTarget.IMAGE ? imageCommands : commands() ;
+        CommandStack other = want == imageCommands ? commands() : imageCommands ;
+        return want.canUndo() || want.canRedo() || !( other.canUndo() || other.canRedo() ) ? want : other ;
+    }
+
+    public UndoTarget getUndoTarget() {
+        return undoTarget ;
+    }
+
+    /** Points Edit → Undo / Redo at the image's or the palette's history (e.g. when the user moves between them). */
+    public void setUndoTarget( UndoTarget t ) {
+        if( t == undoTarget ) return ;
+        undoTarget = t ;
+        fireUndoState() ;
+    }
+
+    private void fireUndoState() {
+        fire( getUndoStack().currentState() ) ;
     }
 
     // ---------------- Supply ----------------
@@ -427,7 +467,7 @@ public class StudioModel {
         }
         fire( new ModelEvent.PaletteChanged( p ) ) ;
         fireDocument() ;
-        fire( commands().currentState() ) ;
+        fireUndoState() ;
         refreshLiveMix() ;
         fireSearch() ;
     }
@@ -463,7 +503,7 @@ public class StudioModel {
         CustomPalette saved = CustomPalette.EMPTY ;
         String        name  = UNTITLED ;
         File          file  = null ;
-        final CommandStack commands = new CommandStack( StudioModel.this::fire ) ;
+        final CommandStack commands = new CommandStack( e -> fireUndoState() ) ;
 
         boolean dirty() {
             return !value.equals( saved ) ;
@@ -530,6 +570,7 @@ public class StudioModel {
     private void editPalette( String commandName, UnaryOperator<CustomPalette> edit ) {
         CustomPalette after = edit.apply( palette ) ;
         if( !after.equals( palette ) ) {
+            undoTarget = UndoTarget.PALETTE ;
             commands().execute( new PaletteEditCommand( this, commandName, palette, after ) ) ;
         }
     }
@@ -629,14 +670,29 @@ public class StudioModel {
         return Optional.ofNullable( image ) ;
     }
 
-    /** The image's pixels in use (cropped, if the image has a crop), once loaded. */
+    /**
+     * The image's pixels in use: the result of its operations (crop, blurs,
+     * pixelation), once loaded. While a slow operation is still being
+     * rendered this is the last result (or, after a crop change, the cropped
+     * original), so its size always matches the crop.
+     */
     public Optional<ImageDocument> getImageDocument() {
         return Optional.ofNullable( imageDoc ) ;
     }
 
-    /** All of the file's pixels, ignoring the crop (e.g. to choose a new crop), once loaded. */
+    /** All of the file's pixels, before any operation (e.g. to choose a new crop), once loaded. */
     public Optional<ImageDocument> getFullImageDocument() {
         return Optional.ofNullable( imageFull ) ;
+    }
+
+    /**
+     * The operations still to be rendered: the image's pipeline if the
+     * pixels in use aren't its result yet (the UI renders it in the
+     * background and hands it to {@link #imageRendered}), else empty.
+     */
+    public Optional<Pipeline> getPendingRender() {
+        if( image == null || imageFull == null || image.pipeline().equals( imageShows ) ) return Optional.empty() ;
+        return Optional.of( image.pipeline() ) ;
     }
 
     public Optional<ImageSample> getImageSample() {
@@ -644,8 +700,9 @@ public class StudioModel {
     }
 
     /**
-     * Makes this file the reference image (the sample is cleared). Its pixels
-     * arrive later through {@link #imageLoaded}: the UI loads them.
+     * Makes this file the reference image (the sample, the operations, their
+     * undo history and the selection are cleared). Its pixels arrive later
+     * through {@link #imageLoaded}: the UI loads them.
      */
     public void openImage( File file ) {
         restoreImage( image != null ? new ImageState( file, image.valueView(), image.valueStudy(), image.grid(), null,
@@ -658,7 +715,10 @@ public class StudioModel {
         image       = state ;
         imageDoc    = null ;
         imageFull   = null ;
+        imageShows  = null ;
         imageSample = null ;
+        imageCommands.clear() ;
+        setImageSelection( null ) ;
         fire( new ModelEvent.ImageChanged( image, null ) ) ;
         fire( new ModelEvent.ImageSampleChanged( null ) ) ;
     }
@@ -669,13 +729,11 @@ public class StudioModel {
             || !doc.source().getAbsoluteFile().equals( image.path().getAbsoluteFile() ) ) {
             return ;
         }
-        imageFull = doc ;
-        ImageState.Crop c = image.crop() ;
-        if( c != null && ( !c.fits( doc.width(), doc.height() ) || c.isWhole( doc.width(), doc.height() ) ) ) {
-            image = image.withCrop( null ) ;   // the file changed size since the crop was made (or the crop is the whole of it)
-            c     = null ;
-        }
-        imageDoc = c == null ? doc : doc.cropped( c.x(), c.y(), c.width(), c.height() ) ;
+        imageFull  = doc ;
+        imageDoc   = null ;
+        imageShows = null ;
+        image = image.withPipeline( image.pipeline().fittedTo( doc.width(), doc.height() ) ) ;   // the file may have changed size
+        showPipeline() ;
         ImageState.Pixel p = image.sample() ;
         imageSample = p != null && imageDoc.contains( p.x(), p.y() ) ? readSample( p.x(), p.y() ) : null ;
         if( p != null && imageSample == null ) image = image.withSample( null ) ;
@@ -684,15 +742,39 @@ public class StudioModel {
     }
 
     /**
-     * The image's pixels were saved to a file (Save image / Save image as,
-     * or a crop applied to the file): that file and those pixels become the
-     * reference image, uncropped (the pixels written were already the
-     * cropped ones). The value view and the sample position are kept; the
-     * sample is re-read from the new pixels. The target is not changed.
+     * A render of the image's operations finished (in the background). It is
+     * used if it is still what the image needs; a stale one is ignored. The
+     * sample is read again from the new pixels; the target doesn't change.
+     */
+    public void imageRendered( Pipeline p, ImageDocument doc ) {
+        if( image == null || imageFull == null || !p.equals( image.pipeline() ) || p.equals( imageShows ) ) return ;
+        if( doc.width() != imageDoc.width() || doc.height() != imageDoc.height() ) return ;   // not for this crop
+        imageDoc   = doc ;
+        imageShows = p ;
+        fire( new ModelEvent.ImageChanged( image, imageDoc ) ) ;
+        rereadSample() ;
+    }
+
+    /**
+     * The image's pixels were saved to a file (Save image / Save image as):
+     * that file and those pixels become the reference image, with no
+     * operations (the pixels written already have them). The value view and
+     * the sample position are kept; the sample is re-read from the new
+     * pixels. The target is not changed. The operations' undo history goes.
      */
     public void replaceImage( ImageDocument doc ) {
+        replaceImage( doc, Pipeline.EMPTY ) ;
+    }
+
+    /**
+     * Like {@link #replaceImage(ImageDocument)}, with these operations on the
+     * new file (e.g. after the crop was applied to the file, the blurs stay).
+     */
+    public void replaceImage( ImageDocument doc, Pipeline ops ) {
         if( image == null || doc.source() == null ) return ;
-        image = image.withPath( doc.source() ).withCrop( null ) ;
+        image = image.withPath( doc.source() ).withPipeline( ops ) ;
+        imageCommands.clear() ;
+        setImageSelection( null ) ;
         imageLoaded( doc ) ;
     }
 
@@ -701,7 +783,10 @@ public class StudioModel {
         image       = null ;
         imageDoc    = null ;
         imageFull   = null ;
+        imageShows  = null ;
         imageSample = null ;
+        imageCommands.clear() ;
+        setImageSelection( null ) ;
         fire( new ModelEvent.ImageChanged( null, null ) ) ;
         fire( new ModelEvent.ImageSampleChanged( null ) ) ;
     }
@@ -712,33 +797,187 @@ public class StudioModel {
         fire( new ModelEvent.ImageChanged( image, imageDoc ) ) ;
     }
 
+    // ---------------- Image operations (undoable) ----------------
+
+    /** The image operations' own undo history (Edit → Undo uses it after an image edit; see {@link #getUndoStack}). */
+    public CommandStack getImageCommands() {
+        return imageCommands ;
+    }
+
     /**
-     * Crops the image to this rectangle of the file's pixels, or uncrops it
-     * (null, or the whole image). Logical: the file is unchanged. Needs the
-     * pixels loaded. The sample stays on the same pixel of the file if that
-     * is still inside, and is cleared otherwise.
+     * Undoable: crops the image to this rectangle of the file's pixels, or
+     * uncrops it (null, or the whole image). Non-destructive: the file is
+     * unchanged. Needs the pixels loaded. The sample stays on the same pixel
+     * of the file if that is still inside, and is cleared otherwise.
      */
-    public void setImageCrop( ImageState.Crop crop ) {
+    public void setImageCrop( ImageOp.Crop crop ) {
         if( image == null || imageFull == null ) return ;
         if( crop != null && crop.isWhole( imageFull.width(), imageFull.height() ) ) crop = null ;
-        if( java.util.Objects.equals( image.crop(), crop ) ) return ;
+        if( Objects.equals( image.crop(), crop ) ) return ;
         if( crop != null && !crop.fits( imageFull.width(), imageFull.height() ) )
             throw new IllegalArgumentException( "crop outside the image: " + crop ) ;
+        editImage( crop == null ? "Remove crop" : crop.describe(), image.pipeline().withCrop( crop ) ) ;
+    }
 
-        ImageState.Crop was = image.crop() ;
-        int dx = ( was == null ? 0 : was.x() ) - ( crop == null ? 0 : crop.x() ) ;
-        int dy = ( was == null ? 0 : was.y() ) - ( crop == null ? 0 : crop.y() ) ;
-        image    = image.withCrop( crop ) ;
-        imageDoc = crop == null ? imageFull : imageFull.cropped( crop.x(), crop.y(), crop.width(), crop.height() ) ;
-        ImageState.Pixel p = image.sample() ;
-        if( p != null ) {
-            ImageState.Pixel moved = new ImageState.Pixel( p.x() + dx, p.y() + dy ) ;
-            image = image.withSample( imageDoc.contains( moved.x(), moved.y() ) ? moved : null ) ;
+    /** Undoable: adds an operation (a blur or pixelation; a crop replaces the crop). Needs the pixels loaded. */
+    public void addImageOp( ImageOp op ) {
+        if( op instanceof ImageOp.Crop c ) {
+            setImageCrop( c ) ;
+            return ;
         }
-        p = image.sample() ;
-        imageSample = p == null ? null : readSample( p.x(), p.y() ) ;
+        if( image == null || imageFull == null ) return ;
+        editImage( op.describe(), image.pipeline().with( op ) ) ;
+    }
+
+    /**
+     * Undoable: blurs the selected region, or the whole image with none, by
+     * σ; a blur already on that area is changed to σ instead of adding
+     * another. σ 0 does nothing (see {@link #adjustBlur} to take it off).
+     */
+    public void blurImage( double sigma ) {
+        if( sigma > 0 ) adjustBlur( sigma ) ;
+    }
+
+    /** Undoable: like {@link #blurImage}, for pixelation. A block of 1 does nothing. */
+    public void pixelateImage( int block ) {
+        if( block > 1 ) adjustPixelate( block ) ;
+    }
+
+    /**
+     * Undoable, for a slider: sets the blur on the selected region (or the
+     * whole image with none) to σ, changing the one already there or adding
+     * one; σ 0 takes it off. Consecutive adjustments of the same area are one
+     * undo step.
+     */
+    public void adjustBlur( double sigma ) {
+        adjust( true, sigma ) ;
+    }
+
+    /** Undoable, for a slider: like {@link #adjustBlur}, for the pixelation's block size; 1 takes it off. */
+    public void adjustPixelate( int block ) {
+        adjust( false, block ) ;
+    }
+
+    private void adjust( boolean blur, double value ) {
+        if( image == null || imageFull == null ) return ;
+        Region r = imageSelection ;
+        boolean off = blur ? value <= 0 : value < 2 ;
+        ImageOp op = off ? null
+                   : blur ? ( r == null ? new ImageOp.GlobalBlur( value ) : new ImageOp.RegionBlur( r, value ) )
+                          : ( r == null ? new ImageOp.GlobalPixelate( (int) value ) : new ImageOp.RegionPixelate( r, (int) value ) ) ;
+        List<ImageOp> ops = new ArrayList<>( image.pipeline().ops() ) ;
+        int at = -1 ;
+        for( int i = ops.size() - 1; i >= 0 && at < 0; i-- ) if( sameSlot( ops.get( i ), blur, r ) ) at = i ;
+        if( at < 0 && op == null ) return ;
+        if( op == null )   ops.remove( at ) ;
+        else if( at >= 0 ) ops.set( at, op ) ;
+        else               ops.add( op ) ;
+        String where = r == null ? "" : r instanceof Region.Lasso ? " (lasso)" : " (rectangle)" ;
+        String name  = op != null ? op.describe() : ( blur ? "Remove blur" : "Remove pixelation" ) + where ;
+        editImage( name, new Pipeline( ops ), new ImageEditCommand.Slot( blur, r ) ) ;
+    }
+
+    /** True if op is the blur (or pixelation) of exactly this area (null: the whole image). */
+    private static boolean sameSlot( ImageOp op, boolean blur, Region r ) {
+        if( blur ) {
+            if( r == null ) return op instanceof ImageOp.GlobalBlur ;
+            return op instanceof ImageOp.RegionBlur b && b.region().equals( r ) ;
+        }
+        if( r == null ) return op instanceof ImageOp.GlobalPixelate ;
+        return op instanceof ImageOp.RegionPixelate p && p.region().equals( r ) ;
+    }
+
+    /** Undoable: takes off every blur and pixelation (the crop stays). Does nothing if there are none. */
+    public void resetImageOps() {
+        if( image == null || !image.pipeline().changesPixels() ) return ;
+        editImage( "Reset operations", image.pipeline().cropOnly() ) ;
+    }
+
+    private void editImage( String name, Pipeline after ) {
+        editImage( name, after, null ) ;
+    }
+
+    private void editImage( String name, Pipeline after, ImageEditCommand.Slot slot ) {
+        if( image == null || after.equals( image.pipeline() ) ) return ;
+        undoTarget = UndoTarget.IMAGE ;
+        imageCommands.execute( new ImageEditCommand( this, name, image.pipeline(), after, slot ) ) ;
+    }
+
+    /**
+     * Puts the image's operations to this pipeline and shows the result
+     * (at once if it is ready, else once {@link #imageRendered} gets it).
+     * For commands only: use the undoable methods above.
+     */
+    public void applyImagePipeline( Pipeline p ) {
+        if( image == null ) return ;
+        if( imageFull != null ) p = p.fittedTo( imageFull.width(), imageFull.height() ) ;
+        if( p.equals( image.pipeline() ) ) return ;
+        ImageOp.Crop was = image.crop(), now = p.crop() ;
+        image = image.withPipeline( p ) ;
+        if( imageFull == null ) {   // still loading: applied once the pixels are here
+            fire( new ModelEvent.ImageChanged( image, null ) ) ;
+            return ;
+        }
+        boolean cropChanged = !Objects.equals( was, now ) ;
+        if( cropChanged ) {
+            // The sample stays on the same pixel of the file, if it is still inside
+            int dx = ( was == null ? 0 : was.x() ) - ( now == null ? 0 : now.x() ) ;
+            int dy = ( was == null ? 0 : was.y() ) - ( now == null ? 0 : now.y() ) ;
+            ImageState.Pixel s = image.sample() ;
+            Rectangle in = p.bounds( imageFull.width(), imageFull.height() ) ;
+            if( s != null ) {
+                ImageState.Pixel moved = new ImageState.Pixel( s.x() + dx, s.y() + dy ) ;
+                boolean inside = moved.x() >= 0 && moved.y() >= 0 && moved.x() < in.width && moved.y() < in.height ;
+                image = image.withSample( inside ? moved : null ) ;
+            }
+            imageDoc = null ;   // the old pixels are the wrong size now
+        }
+        showPipeline() ;
         fire( new ModelEvent.ImageChanged( image, imageDoc ) ) ;
-        fire( new ModelEvent.ImageSampleChanged( imageSample ) ) ;
+        rereadSample() ;
+    }
+
+    /**
+     * Sets imageDoc for the image's pipeline: its result if it is ready, else
+     * (until it is rendered) the last result if it is the right size, or the
+     * cropped original.
+     */
+    private void showPipeline() {
+        Pipeline p = image.pipeline() ;
+        ImageDocument ready = imageFull.renderIfReady( p ).orElse( null ) ;
+        if( ready != null ) {
+            imageDoc   = ready ;
+            imageShows = p ;
+            return ;
+        }
+        if( imageDoc == null ) {
+            imageDoc   = imageFull.renderIfReady( p.cropOnly() ).orElseThrow() ;
+            imageShows = p.cropOnly() ;
+        }
+    }
+
+    /** Reads the sample again from the pixels in use (after they changed). */
+    private void rereadSample() {
+        ImageState.Pixel s = image.sample() ;
+        ImageSample was = imageSample ;
+        imageSample = s == null || imageDoc == null || !imageDoc.contains( s.x(), s.y() ) ? null : readSample( s.x(), s.y() ) ;
+        if( s != null && imageSample == null && imageDoc != null ) image = image.withSample( null ) ;
+        if( !Objects.equals( was, imageSample ) ) fire( new ModelEvent.ImageSampleChanged( imageSample ) ) ;
+    }
+
+    // ---------------- Image selection ----------------
+
+    /** The selected region of the image (file pixels), which Blur and Pixelate apply to; null for none. */
+    public Optional<Region> getImageSelection() {
+        return Optional.ofNullable( imageSelection ) ;
+    }
+
+    /** Selects a region of the image (file pixels), or nothing (null). Not undoable, not saved. */
+    public void setImageSelection( Region r ) {
+        if( r != null && image == null ) return ;
+        if( Objects.equals( r, imageSelection ) ) return ;
+        imageSelection = r ;
+        fire( new ModelEvent.ImageSelectionChanged( r ) ) ;
     }
 
     /**

@@ -36,7 +36,8 @@ public final class Icons {
         TRASH, LIST, RESTORE, STOP, ADD_TO_PALETTE,
         ADD_TO_MIX, CHECK, SAVE_AS_NEW, RESET, MAXIMIZE,
         UNMAXIMIZE, SAVE_AS, REMOVE_FROM_PALETTE, VALUE_STUDY, EXPORT, EXTRACT_PALETTE,
-        GRID, CROP, FREEFORM, ROTATE, OPTIONS, SKETCH, FADE
+        GRID, CROP, FREEFORM, ROTATE, OPTIONS, SKETCH, FADE,
+        BLUR, PIXELATE, LASSO, BLUR_REGION, PIXELATE_REGION, CLEAR_SELECTION, UNDO_ALL
     }
 
     private Icons() {}
@@ -204,6 +205,10 @@ public final class Icons {
                 break ;
             case REDO:
                 undo( g, true ) ;
+                break ;
+            case UNDO_ALL:        // the undo arrow with a bar at its tip: back to the start
+                undo( g, false ) ;
+                g.draw( new Line2D.Double( 1.2, 2.6, 1.2, 10.4 ) ) ;
                 break ;
             case SEARCH:
                 magnifier( g ) ;
@@ -406,6 +411,56 @@ public final class Icons {
                     g.fill( new Ellipse2D.Double( knob - 1.8, yy - 1.8, 3.6, 3.6 ) ) ;
                     g.setColor( ink ) ;
                     g.draw( new Ellipse2D.Double( knob - 1.8, yy - 1.8, 3.6, 3.6 ) ) ;
+                }
+                break ;
+            case BLUR: {          // a drop with soft rings round it
+                Path2D drop = new Path2D.Double() ;
+                drop.moveTo( 8, 2 ) ;
+                drop.curveTo( 8, 2, 3.5, 7.5, 3.5, 10 ) ;
+                drop.curveTo( 3.5, 12.6, 5.6, 14.5, 8, 14.5 ) ;
+                drop.curveTo( 10.4, 14.5, 12.5, 12.6, 12.5, 10 ) ;
+                drop.curveTo( 12.5, 7.5, 8, 2, 8, 2 ) ;
+                g.draw( drop ) ;
+                g.setStroke( new BasicStroke( 1f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10f, new float[]{ 1f, 1.6f }, 0f ) ) ;
+                g.draw( new Arc2D.Double( 5.6, 8, 4.8, 4.6, 180, 90, Arc2D.OPEN ) ) ;
+                break ;
+            }
+            case PIXELATE:        // a 3 × 3 block of squares, some filled
+                for( int i = 0; i < 3; i++ ) {
+                    for( int j = 0; j < 3; j++ ) {
+                        Rectangle2D cell = new Rectangle2D.Double( 2 + i * 4.2, 2 + j * 4.2, 3.6, 3.6 ) ;
+                        if( ( i + j ) % 2 == 0 ) g.fill( cell ) ;
+                        else g.draw( new Rectangle2D.Double( 2.4 + i * 4.2, 2.4 + j * 4.2, 2.8, 2.8 ) ) ;
+                    }
+                }
+                break ;
+            case LASSO: {         // a loop of rope with its tail
+                g.draw( new Ellipse2D.Double( 2, 2, 12, 8 ) ) ;
+                Path2D tail = new Path2D.Double() ;
+                tail.moveTo( 5, 9.4 ) ;
+                tail.curveTo( 4, 11.5, 6.5, 12, 5.5, 14.5 ) ;
+                g.draw( tail ) ;
+                break ;
+            }
+            case BLUR_REGION:     // a dashed frame with a soft dot inside
+            case PIXELATE_REGION: // a dashed frame with squares inside
+            case CLEAR_SELECTION: // a dashed frame with a cross
+                g.setStroke( new BasicStroke( 1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, new float[]{ 2f, 1.6f }, 0f ) ) ;
+                g.draw( new Rectangle2D.Double( 1.5, 1.5, 13, 13 ) ) ;
+                g.setStroke( new BasicStroke( 1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND ) ) ;
+                if( glyph == Glyph.BLUR_REGION ) {
+                    g.fill( new Ellipse2D.Double( 5.5, 5.5, 5, 5 ) ) ;
+                    g.draw( new Ellipse2D.Double( 4, 4, 8, 8 ) ) ;
+                }
+                else if( glyph == Glyph.PIXELATE_REGION ) {
+                    g.fill( new Rectangle2D.Double( 4.5, 4.5, 3.4, 3.4 ) ) ;
+                    g.fill( new Rectangle2D.Double( 8.1, 8.1, 3.4, 3.4 ) ) ;
+                    g.draw( new Rectangle2D.Double( 8.4, 4.8, 2.8, 2.8 ) ) ;
+                    g.draw( new Rectangle2D.Double( 4.8, 8.4, 2.8, 2.8 ) ) ;
+                }
+                else {
+                    g.draw( new Line2D.Double( 5, 5, 11, 11 ) ) ;
+                    g.draw( new Line2D.Double( 11, 5, 5, 11 ) ) ;
                 }
                 break ;
             case GRID:            // a frame split into thirds

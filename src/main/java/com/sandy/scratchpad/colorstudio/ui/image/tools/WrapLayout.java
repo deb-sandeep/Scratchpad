@@ -11,9 +11,9 @@ import java.awt.Insets ;
  * in a {@code BorderLayout.NORTH} slot grows onto a second row instead of
  * being cut off when its container is narrow.
  */
-class WrapLayout extends FlowLayout {
+public class WrapLayout extends FlowLayout {
 
-    WrapLayout( int align, int hgap, int vgap ) {
+    public WrapLayout( int align, int hgap, int vgap ) {
         super( align, hgap, vgap ) ;
     }
 

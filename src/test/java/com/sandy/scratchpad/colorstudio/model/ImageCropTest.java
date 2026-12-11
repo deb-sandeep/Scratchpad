@@ -2,6 +2,7 @@ package com.sandy.scratchpad.colorstudio.model;
 
 import com.sandy.scratchpad.colorstudio.colorwheel.palette.PaletteManager ;
 import com.sandy.scratchpad.colorstudio.image.ImageDocument ;
+import com.sandy.scratchpad.colorstudio.image.pipeline.ImageOp ;
 import org.junit.Test ;
 
 import java.awt.image.BufferedImage ;
@@ -31,7 +32,7 @@ public class ImageCropTest {
         model.imageLoaded( doc( photo ) ) ;
         model.sampleImage( 25, 12 ) ;                                     // white
 
-        model.setImageCrop( new ImageState.Crop( 15, 10, 20, 15 ) ) ;
+        model.setImageCrop( new ImageOp.Crop( 15, 10, 20, 15 ) ) ;
         ImageDocument d = model.getImageDocument().get() ;
         assertEquals( 20, d.width() ) ;
         assertEquals( 15, d.height() ) ;
@@ -40,24 +41,24 @@ public class ImageCropTest {
         assertEquals( new ImageState.Pixel( 10, 2 ), model.getImageState().get().sample() ) ;
         assertEquals( "#FFFFFF", model.getImageSample().get().rgb().toHex() ) ;
 
-        model.setImageCrop( new ImageState.Crop( 0, 0, 10, 10 ) ) ;       // the sampled pixel is outside: cleared
+        model.setImageCrop( new ImageOp.Crop( 0, 0, 10, 10 ) ) ;       // the sampled pixel is outside: cleared
         assertNull( model.getImageState().get().sample() ) ;
         assertTrue( model.getImageSample().isEmpty() ) ;
 
-        model.setImageCrop( new ImageState.Crop( 0, 0, 40, 30 ) ) ;       // the whole image: no crop
+        model.setImageCrop( new ImageOp.Crop( 0, 0, 40, 30 ) ) ;       // the whole image: no crop
         assertNull( model.getImageState().get().crop() ) ;
         assertEquals( 40, model.getImageDocument().get().width() ) ;
     }
 
     @Test
     public void aSavedCropComesBackWhenThePixelsLoadUnlessItNoLongerFits() {
-        model.restoreImage( new ImageState( photo, false, 0, false, new ImageState.Crop( 5, 5, 10, 10 ),
+        model.restoreImage( new ImageState( photo, false, 0, false, new ImageOp.Crop( 5, 5, 10, 10 ),
                                             new ImageState.Pixel( 1, 1 ) ) ) ;
         model.imageLoaded( doc( photo ) ) ;
         assertEquals( 10, model.getImageDocument().get().width() ) ;
         assertEquals( "#2A1BB3", model.getImageSample().get().rgb().toHex() ) ;
 
-        model.restoreImage( new ImageState( photo, false, 0, false, new ImageState.Crop( 30, 0, 20, 10 ), null ) ) ;
+        model.restoreImage( new ImageState( photo, false, 0, false, new ImageOp.Crop( 30, 0, 20, 10 ), null ) ) ;
         model.imageLoaded( doc( photo ) ) ;                                // the file is smaller than the crop now
         assertNull( model.getImageState().get().crop() ) ;
         assertEquals( 40, model.getImageDocument().get().width() ) ;
@@ -67,7 +68,7 @@ public class ImageCropTest {
     public void savingTheCroppedPixelsToAFileDropsTheCrop() {
         model.openImage( photo ) ;
         model.imageLoaded( doc( photo ) ) ;
-        model.setImageCrop( new ImageState.Crop( 0, 0, 20, 30 ) ) ;
+        model.setImageCrop( new ImageOp.Crop( 0, 0, 20, 30 ) ) ;
         File saved = new File( "/photos/dusk-crop.png" ) ;
         model.replaceImage( ImageDocument.of( saved, model.getImageDocument().get().original() ) ) ;
         assertNull( model.getImageState().get().crop() ) ;

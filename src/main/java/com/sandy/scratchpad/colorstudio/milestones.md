@@ -25,7 +25,7 @@ when a milestone starts or finishes.
 | M5  | Target and optimal-mix search          | Done        |
 | M6  | Sessions                               | Done        |
 | M7  | Image I: load, view, sample            | Done        |
-| M8  | Image II: operations pipeline          | Not started |
+| M8  | Image II: operations pipeline          | Done (UI not yet run by hand) |
 | M9  | Image III: clusters and optimisation   | In progress |
 | M10 | Polish and acceptance                  | Not started |
 
@@ -577,7 +577,7 @@ Notes:
     distinct values gets fewer groups. 6 MP: about 0.4 s the first time, then about 0.15 s per
     change, in the background.
   - **Code:** `image.filter.ValueStudy`, `ImageDocument.valueStudy` / `valueStudyIfReady` (keeps
-    the lightness bins and the last study), `ValueView.grey`, `ui.image.ValueStudyBar`,
+    the lightness bins and the last study), `ValueView.grey`, `ui.image.ValueStudyControls`,
     glyph `VALUE_STUDY`; `ImageState.valueStudy`, `StudioModel.setValueStudy`,
     `ImageSample.valueGroup`, `ImageDocument.studyFor`.
 
@@ -645,16 +645,74 @@ Notes:
 
 ## M8 — Image II: operations pipeline
 
-- [ ] `image.pipeline`: sealed `ImageOp` (Crop, RegionBlur, RegionPixelate, GlobalBlur, GlobalPixelate), immutable `Pipeline`, `PipelineRenderer` with a cache per zoom level
-- [ ] `image.filter`: `GaussianBlur`, `Pixelate`, `ValueView` (pure raster functions, unit tested)
-- [ ] `image.region`: `Region` (rect | lasso polygon, in original-image coords), `RegionMask`
-- [ ] Tools: Crop (Enter applies, Esc cancels), Blur region, Pixelate region, Select region (lasso)
-- [ ] Operations strip: Blur σ 0–20, Pixelate 1–64 (apply to the selected region if one exists), Reset ops
-- [ ] Each op is an undoable command; ops saved in the session and replayed on load
-- [ ] Rendering on a background thread, can be cancelled
+- [x] `image.pipeline`: sealed `ImageOp` (Crop, RegionBlur, RegionPixelate, GlobalBlur, GlobalPixelate), immutable `Pipeline`, `PipelineRenderer` (cache per pipeline prefix; the canvas keeps caching per zoom)
+- [x] `image.filter`: `GaussianBlur`, `Pixelate`, `ValueView` (pure raster functions, unit tested)
+- [x] `image.region`: `Region` (rect | lasso polygon, in original-image coords), `RegionMask`
+- [x] Tools: Crop (Enter applies, Esc cancels), Blur region, Pixelate region, Select region (lasso)
+- [x] Operations strip: Blur σ 0–20, Pixelate 1–64 (apply to the selected region if one exists), Reset ops
+- [x] Each op is an undoable command; ops saved in the session and replayed on load
+- [x] Rendering on a background thread, can be cancelled
 
 **Done when:** crop, blur, pixelate and lasso work, can be undone, and come
 back after a session reload. The UI never freezes.
+
+Notes:
+- **Pipeline.** At most one Crop, always first; a new crop replaces it. Other ops apply in order to
+  the cropped pixels; regions are in file pixels, so they stay put when the crop changes. Blur and
+  pixelate work in linear light (blur: exact kernel up to σ 3, three box blurs above). Pixelate
+  blocks sit on a grid fixed to the file. Region edges are anti-aliased.
+- **Everything reads the result:** the eyedropper, value view/study, line sketch, clusters, Extract
+  palette, Save / Save as / Export. The file is never changed (except Crop with Apply to file, which
+  now keeps the blurs, moved onto the new file's pixels).
+- **Rendering.** `ImageDocument.render` / `renderIfReady`; a crop alone is instant. `ImagePanel`
+  renders pending ops in a SwingWorker (a newer change cancels it) and hands the result to
+  `StudioModel.imageRendered`, which drops stale ones. Meanwhile the last result stays (or, after a
+  crop change, the cropped original). The canvas keeps its zoom when a new render of the same size
+  arrives. Header shows "· rendering…"; Save is disabled until done.
+- **Undo.** The image has its own history (`getImageCommands`). Edit → Undo / Redo use
+  `getUndoStack()`: the image's after an image edit or a press in the image panel, the palette's
+  after a palette edit or a press in any other panel; falls back to the other if one is empty.
+- **Tools.** One **Blur / pixelate region** tool: drag a rectangle (⌥: lasso); on release it becomes
+  the selection and is blurred or pixelated, as the tool panel's Blur | Pixelate switch says. **Select
+  region**: drag a lasso (⌥: rectangle). With either, a click on the image or Esc clears the
+  selection. The selection is drawn as a dotted line (black and white dots, visible on any colour).
+- **Tool control panel** (`ToolControlPanel`, a column between the tool rail and the image):
+  one collapsible section, under a shaded title bar, per thing with settings, in order: the active tool's (Crop; Blur / pixelate for both region
+  tools), then Value study and Line sketch while they are on. Folded sections are app preferences;
+  the panel scrolls if tall and hides when empty. It replaced the strips above the image and the
+  columns beside the rail (`CanvasTool.controls()` replaced `topBar()` / `optionsBar()`; the
+  `*Bar` classes became `OperationsControls`, `ValueStudyControls`, `LineSketchControls`).
+- **Blur / pixelate section:** [Blur | Pixelate] switch (what a drag applies) · Blur σ slider ·
+  Pixelate block slider · a line saying whether the sliders act on the selection or the whole image ·
+  Undo, Redo, Undo all. Apply, Clear selection, Reset operations and Undo all are in the Image menu. Undo all undoes every image
+  step (Redo steps forward again); Reset removes blurs and pixelation as one step, keeping the crop.
+- **Closing a section:** each title bar has a close (×) button beside the fold chevron. A closed
+  section stays hidden while it is still wanted, and comes back once it has gone away and is asked
+  for again (another tool picked, or the view turned off and on).
+- **Grid section:** while the grid is on, the panel has Columns, Rows and Line colour, applied and
+  saved as they change (`GridControls`; the Grid options… dialog is gone: the menu item now turns the
+  grid on and reopens its section, `ToolControlPanel.reopen`).
+- **Line sketch smoothness** (0–10, app preference, default 0): 0 inks edge pixels as found; above
+  0 the lines are traced into paths (`LineSketch.trace`), each point is Gaussian-averaged with its
+  neighbours along the path (σ = 0.8 · k px per 1000 px of the image; ends fixed, loops wrap;
+  `LineSketch.smooth`) and drawn anti-aliased. Finding edges (`LineSketch.edges`) is cached per
+  detail in `ImageDocument`, so changing smoothness only redraws (`LineSketch.draw`). Export names
+  gain `s<k>`, e.g. `-sketch5s4`.
+- **Centred image.** When the image is smaller than the view the canvas draws it in the middle;
+  events are shifted to the image's corner as they come in and painting as it goes out, so tools and
+  `toImage` / `toCanvas` are unchanged (`ImageCanvas.marginX/Y`).
+- **Live sliders.** Moving a slider applies at once (while dragging, after a 150 ms pause; and on
+  release) to the selection, else the whole image. It changes that area's existing blur (or
+  pixelation) in place rather than adding another; σ 0 / 1 px removes it. Consecutive changes to the
+  same area merge into one undo step (`ImageEditCommand.Slot`, `addEdit`); `StudioModel.adjustBlur` /
+  `adjustPixelate`. Apply (Image menu) does the same with the slider where it is. Mode, σ and block size are app
+  preferences.
+- **Session.** `image.crop` as before plus `image.ops` (`{op, sigma|block, region: {rect|lasso}}`);
+  unreadable entries are skipped. Selection isn't saved.
+- **Tests.** `GaussianBlurTest`, `PixelateTest`, `RegionMaskTest`, `PipelineTest`,
+  `ImageOperationsTest`, `RegionToolTest`, two `SessionRoundTripTest` cases; 241 tests in total.
+- **Not yet done:** the new UI hasn't been tried by hand; M9 clusters still use the whole result,
+  not just the selection.
 
 ## M9 — Image III: clusters and optimisation
 
@@ -746,7 +804,10 @@ Notes:
 | 2026-12-11 | Shift + left drag pans the image with any tool, like the middle button (tools never see it). |
 | 2026-12-11 | Value-study swatches are multi-select toggles; chosen groups are outlined on the image as an overlay (not saved, not in the session). |
 | 2026-12-11 | The window layout is also kept in the app's preferences, written on quit and applied at launch over the reopened session's (image view only for the same session). Image secondary toolbars are vertical columns beside the tool rail. |
+| 2026-12-11 | Image ops: one crop, first; regions in file pixels; ops in linear light; everything (sampling, studies, saving) reads the result. The image has its own undo history; Edit → Undo follows the panel last worked in. Reset operations keeps the crop. |
 | 2026-12-10 | Sessions save the selection but it doesn't count as an unsaved change. Saving a session saves unsaved palette changes first. Restoring a session never starts a search. |
+| 2026-12-11 | Layout: the image takes column 2's full width; mixing and the custom palette share one row under it (palette on the right, keeping its width). Image tools' settings live in a tool control panel beside the rail (titled, foldable, closable sections) instead of strips and side columns. |
+| 2026-12-11 | The main toolbar is gone (it held only Open / Save session, Undo / Redo, Find mix and the theme switch, all in the menus; the session name is in the window title). View → Main toolbar and its preference went with it. |
 
 ## Open questions
 

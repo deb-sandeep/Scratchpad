@@ -13,6 +13,10 @@ import com.sandy.scratchpad.colorstudio.ui.image.tools.CanvasTool ;
 import com.sandy.scratchpad.colorstudio.ui.image.tools.CropTool ;
 import com.sandy.scratchpad.colorstudio.ui.image.tools.EyedropperTool ;
 import com.sandy.scratchpad.colorstudio.ui.image.tools.PanTool ;
+import com.sandy.scratchpad.colorstudio.ui.image.tools.RegionTool ;
+import com.sandy.scratchpad.colorstudio.image.pipeline.ImageOp ;
+import com.sandy.scratchpad.colorstudio.image.pipeline.Pipeline ;
+import com.sandy.scratchpad.colorstudio.image.region.Region ;
 import com.sandy.scratchpad.colorstudio.image.filter.ValueStudy ;
 import com.sandy.scratchpad.colorstudio.ui.image.tools.ZoomTool ;
 
@@ -62,12 +66,17 @@ import java.util.function.Consumer ;
 import java.util.prefs.Preferences ;
 
 /**
- * Column 2, top: the reference image. A tool rail (Pick, Pan, Zoom, Crop, then
- * the Value study, Value view and Grid toggles), secondary toolbars as narrow
- * columns to its right (the active tool's own, if it has one, and the value
- * study's while it is on), a strip above the image for a tool that has one
- * (the crop tool), the image in a scroll pane, and the sample readout.
- * The grid's columns, rows and colour are app preferences, set with Grid options…;
+ * Column 2, top, at its full width: the reference image. A tool rail (Pick, Pan, Zoom, Crop,
+ * Blur / pixelate region, Select region, then the Value study, Value view
+ * and Grid toggles), the image in a scroll pane (centred when it is smaller
+ * than the view), the tool control panel between the rail and the image (titled, collapsible sections
+ * for the active tool's settings, if it has any, and for the value study and
+ * line sketch and grid while they are on; hidden when there are none), and the
+ * sample readout.
+ * The image shown is the result of its operations (crop, blurs,
+ * pixelation), rendered in the background when they change; each operation
+ * is an undo step of the image's own history.
+ * The grid's columns, rows and colour are app preferences, set in its section of the tool panel;
  * so are the crop tool's preset aspect ratios, set with Crop options….
  * While the crop tool is active the canvas shows the whole file, with the
  * crop rectangle over it; otherwise it shows the (logically) cropped image.
@@ -97,22 +106,25 @@ public class ImagePanel extends SectionPanel {
 
     private final CanvasTool     pan, zoom, pick ;
     private final CropTool       crop ;
+    private final RegionTool     regionTool, selectTool ;
+    private final OperationsControls  opsBar ;
+    private final ToolControlPanel    controlPanel ;   // the settings of the active tool and the views that are on
     private       List<CropRatios.Ratio> cropRatios ;   // app preferences
     private       CanvasTool     activeTool ;
-    private final ValueStudyBar  study ;     // on/off and the number of values are in the model's ImageState
-    private final LineSketchBar  sketchBar ; // on/off and the detail are in the model's ImageState
+    private final ValueStudyControls  study ;     // on/off and the number of values are in the model's ImageState
+    private final LineSketchControls  sketchBar ; // on/off and the detail are in the model's ImageState
     private       GridOptions    gridOptions ;   // app preferences; whether the grid shows is in the model's ImageState
+    private final GridControls   gridControls ;  // the Grid section of the tool control panel, while the grid is on
 
-    /** Secondary toolbars: narrow columns to the right of the tool rail (vertical space is scarce); hidden when there are none. */
-    private final JPanel optionsHolder = new JPanel() ;
-    /** The active tool's own strip above the image (e.g. the crop tool's, while cropping); hidden when there is none. */
-    private final JPanel topHolder = new JPanel() ;
 
     private final Action openAction, closeAction, valueAction ;
     private final Action saveAction, saveAsAction, exportAction, extractAction ;
     private final Action zoomInAction, zoomOutAction, fitAction ;
     private final Action panAction, zoomToolAction, pickAction, studyAction, gridAction, gridOptionsAction ;
     private final Action cropAction, cropOptionsAction, sketchAction ;
+    private final Action regionToolAction, selectToolAction ;
+    private final Action applyBlurAction, applyPixelateAction, clearSelectionAction, resetOpsAction ;
+    private final Action imageUndoAction, imageRedoAction, imageUndoAllAction ;
 
     private final List<Consumer<String>> statusListeners = new ArrayList<>() ;
 
@@ -126,6 +138,8 @@ public class ImagePanel extends SectionPanel {
     private String                            sketchCompositeKey ;
     private String                            studyWorkerKey ;   // what studyWorker is making
     private SwingWorker<Void, Void>           saver ;
+    private SwingWorker<ImageDocument, Void>  renderer ;        // applying the operations in the background
+    private Pipeline                          rendering ;       // what renderer is making
 
     /** Zoom and centre to show once the image has loaded (from a session); zoom 0 = fit. */
     private double[] pendingView ;
@@ -137,9 +151,11 @@ public class ImagePanel extends SectionPanel {
         pan  = new PanTool() ;
         zoom = new ZoomTool() ;
         pick = new EyedropperTool( model ) ;
-        study = new ValueStudyBar( prefs, this::studyLevelsChosen ) ;
+        controlPanel = new ToolControlPanel( prefs ) ;
+        study = new ValueStudyControls( prefs, this::studyLevelsChosen ) ;
         gridOptions = GridOptions.load( prefs ) ;
-        sketchBar   = new LineSketchBar( prefs, this::sketchDetailChosen, this::refreshShown ) ;
+        gridControls = new GridControls( gridOptions, this::gridOptionsChanged ) ;
+        sketchBar   = new LineSketchControls( prefs, this::sketchDetailChosen, this::refreshShown ) ;
         cropRatios  = CropRatios.load( prefs ) ;
         crop = new CropTool( new CropTool.Host() {
             @Override public void applyCrop( java.awt.Rectangle r, boolean toFile ) { ImagePanel.this.applyCrop( r, toFile ) ; }
@@ -147,6 +163,40 @@ public class ImagePanel extends SectionPanel {
             @Override public void cancelCrop()                                      { selectTool( pick ) ; }
         }, cropRatios ) ;
         crop.setGrid( gridOptions ) ;
+
+        applyBlurAction     = action( "Blur", null, "Blur the selected region, or the whole image with none, by the σ set here",
+                                      this::applyBlur ) ;
+        applyPixelateAction = action( "Pixelate", null, "Pixelate the selected region, or the whole image with none, "
+                                      + "in blocks of the size set here", this::applyPixelate ) ;
+        clearSelectionAction = action( "Clear selection", null, "Select nothing: Blur and Pixelate then apply to the whole image",
+                                       () -> model.setImageSelection( null ) ) ;
+        resetOpsAction  = action( "Reset operations", null, "Take off every blur and pixelation (the crop stays; undoable)",
+                                  model::resetImageOps ) ;
+        imageUndoAction = action( "Undo image operation", null, null, () -> {
+            model.setUndoTarget( StudioModel.UndoTarget.IMAGE ) ;
+            model.getImageCommands().undo() ;
+        } ) ;
+        imageRedoAction = action( "Redo image operation", null, null, () -> {
+            model.setUndoTarget( StudioModel.UndoTarget.IMAGE ) ;
+            model.getImageCommands().redo() ;
+        } ) ;
+        Icons.withIcon( applyBlurAction,      Glyph.BLUR ) ;
+        Icons.withIcon( applyPixelateAction,  Glyph.PIXELATE ) ;
+        Icons.withIcon( clearSelectionAction, Glyph.CLEAR_SELECTION ) ;
+        Icons.withIcon( resetOpsAction,       Glyph.RESET ) ;
+        imageUndoAllAction = action( "Undo all image operations", null,
+                                     "Undo every step on the image, back to how it was opened (Redo steps forward again)", () -> {
+            model.setUndoTarget( StudioModel.UndoTarget.IMAGE ) ;
+            while( model.getImageCommands().canUndo() ) model.getImageCommands().undo() ;
+        } ) ;
+        Icons.withIcon( imageUndoAllAction,   Glyph.UNDO_ALL ) ;
+        Icons.withIcon( imageUndoAction,      Glyph.UNDO ) ;
+        Icons.withIcon( imageRedoAction,      Glyph.REDO ) ;
+        opsBar = new OperationsControls( prefs, imageUndoAction, imageRedoAction, imageUndoAllAction,
+                                    model::adjustBlur, model::adjustPixelate ) ;
+        RegionTool.Host regions = this::regionDrawn ;
+        regionTool   = new RegionTool( RegionTool.Kind.OPERATE, regions, opsBar::component ) ;
+        selectTool   = new RegionTool( RegionTool.Kind.SELECT,  regions, opsBar::component ) ;
 
         int menu = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx() ;
         openAction    = action( "Open image…",  KeyStroke.getKeyStroke( KeyEvent.VK_I, menu | InputEvent.SHIFT_DOWN_MASK ),
@@ -167,6 +217,8 @@ public class ImagePanel extends SectionPanel {
         zoomToolAction = toolAction( zoom ) ;
         pickAction     = toolAction( pick ) ;
         cropAction     = toolAction( crop ) ;
+        regionToolAction   = toolAction( regionTool ) ;
+        selectToolAction   = toolAction( selectTool ) ;
         cropOptionsAction = action( "Crop options…", null, "Add, remove or reorder the crop tool's preset aspect ratios",
                                     this::editCropRatios ) ;
         studyAction    = action( "Value study", null,
@@ -174,13 +226,13 @@ public class ImagePanel extends SectionPanel {
                                  + "works with any tool", () -> model.setValueStudy( studyOn() ? 0 : study.levels() ) ) ;
         gridAction     = action( "Grid", KeyStroke.getKeyStroke( KeyEvent.VK_G, menu | InputEvent.SHIFT_DOWN_MASK ),
                                  "Draw evenly spaced lines over the image, for transferring a drawing; "
-                                 + "set its columns, rows and colour in Grid options…. Not saved into the image", this::toggleGrid ) ;
-        gridOptionsAction = action( "Grid options…", null, "Choose how many columns and rows the grid has, and its colour", this::editGridOptions ) ;
+                                 + "set its columns, rows and colour in the tool panel. Not saved into the image", this::toggleGrid ) ;
+        gridOptionsAction = action( "Grid options…", null, "Show the grid and its settings (columns, rows, colour) in the tool panel", this::editGridOptions ) ;
         studyAction.putValue( Action.SELECTED_KEY, false ) ;
         gridAction .putValue( Action.SELECTED_KEY, false ) ;
         valueAction.putValue( Action.SELECTED_KEY, false ) ;
         sketchAction = action( "Line sketch", null,
-                               "Show the image as line art; set how much detail above the image (low: only the big shapes). "
+                               "Show the image as line art; set how much detail in the tool panel (low: only the big shapes). "
                                + "Works with any tool; Save and Export write it",
                                () -> model.setLineSketch( sketchOn() ? 0 : sketchBar.detail() ) ) ;
         sketchAction.putValue( Action.SELECTED_KEY, false ) ;
@@ -200,6 +252,8 @@ public class ImagePanel extends SectionPanel {
         Icons.withIcon( zoomToolAction, Glyph.SEARCH ) ;
         Icons.withIcon( pickAction,     Glyph.EYEDROPPER ) ;
         Icons.withIcon( cropAction,     Glyph.CROP ) ;
+        Icons.withIcon( regionToolAction,   Glyph.BLUR_REGION ) ;
+        Icons.withIcon( selectToolAction,   Glyph.LASSO ) ;
         Icons.withIcon( studyAction,    Glyph.VALUE_STUDY ) ;
         Icons.withIcon( gridAction,     Glyph.GRID ) ;
         Icons.withIcon( saveAction,     Glyph.SAVE ) ;
@@ -241,6 +295,11 @@ public class ImagePanel extends SectionPanel {
         model.addListener( e -> {
             if( e instanceof ModelEvent.ImageChanged c ) showState( c.state(), c.document() ) ;
             else if( e instanceof ModelEvent.ImageSampleChanged s && !cropping() ) canvas.setSample( s.sample() ) ;
+            else if( e instanceof ModelEvent.ImageSelectionChanged ) {
+                opsBar.resetApplied() ;   // the sliders now act on another area
+                showOperations() ;
+            }
+            else if( e instanceof ModelEvent.UndoStateChanged ) showOperations() ;
         } ) ;
     }
 
@@ -266,7 +325,8 @@ public class ImagePanel extends SectionPanel {
         m.add( extractAction ) ;
         m.addSeparator() ;
         ButtonGroup tools = new ButtonGroup() ;
-        for( Action a : List.of( pickAction, panAction, zoomToolAction, cropAction ) ) {
+        for( Action a : List.of( pickAction, panAction, zoomToolAction, cropAction,
+                                 regionToolAction, selectToolAction ) ) {
             JRadioButtonMenuItem item = new JRadioButtonMenuItem( a ) ;
             tools.add( item ) ;
             m.add( item ) ;
@@ -277,6 +337,12 @@ public class ImagePanel extends SectionPanel {
         m.add( new JCheckBoxMenuItem( gridAction ) ) ;
         m.add( gridOptionsAction ) ;
         m.add( cropOptionsAction ) ;
+        m.addSeparator() ;
+        m.add( applyBlurAction ) ;
+        m.add( applyPixelateAction ) ;
+        m.add( clearSelectionAction ) ;
+        m.add( resetOpsAction ) ;
+        m.add( imageUndoAllAction ) ;
         m.addSeparator() ;
         m.add( zoomInAction ) ;
         m.add( zoomOutAction ) ;
@@ -341,7 +407,12 @@ public class ImagePanel extends SectionPanel {
         valueAction  .setEnabled( has ) ;
         valueAction  .putValue( Action.SELECTED_KEY, has && state.valueView() ) ;
         cropAction   .setEnabled( doc != null ) ;
+        regionToolAction  .setEnabled( doc != null ) ;
+        selectToolAction  .setEnabled( doc != null ) ;
         if( doc == null && cropping() ) selectTool( pick ) ;   // nothing to crop now
+        if( doc == null && activeTool instanceof RegionTool ) selectTool( pick ) ;
+        showOperations() ;
+        startRender() ;
         zoomInAction .setEnabled( doc != null ) ;
         zoomOutAction.setEnabled( doc != null ) ;
         fitAction    .setEnabled( doc != null ) ;
@@ -364,6 +435,8 @@ public class ImagePanel extends SectionPanel {
             ImageDocument full = model.getFullImageDocument().orElse( doc ) ;
             setSubtitle( String.format( Locale.ROOT, "%s · %d × %d px · cropping", full.source().getName(), full.width(), full.height() ) ) ;
             canvas.setGrid( null ) ;
+            canvas.setOrigin( 0, 0 ) ;
+            canvas.setSelection( null ) ;
             canvas.setDocument( full, full.original() ) ;
             canvas.setSample( null ) ;
             updateSaveActions() ;
@@ -372,7 +445,10 @@ public class ImagePanel extends SectionPanel {
             return ;
         }
         setSubtitle( String.format( Locale.ROOT, "%s · %d × %d px%s", doc.source().getName(), doc.width(), doc.height(),
-                                    state.crop() != null ? " (cropped)" : "" ) ) ;
+                                    operationsNote( state ) ) ) ;
+        ImageOp.Crop c = state.crop() ;
+        canvas.setOrigin( c == null ? 0 : c.x(), c == null ? 0 : c.y() ) ;
+        canvas.setSelection( model.getImageSelection().orElse( null ) ) ;
         canvas.setDocument( doc, shownImage( state, doc ) ) ;
         canvas.setSample( model.getImageSample().orElse( null ) ) ;
         updateSaveActions() ;
@@ -491,12 +567,12 @@ public class ImagePanel extends SectionPanel {
 
     /**
      * The line sketch (made in the background the first time at each
-     * detail), over the faded image if the strip asks for it; meanwhile what
+     * detail), over the faded image if its controls ask for it; meanwhile what
      * is on screen stays, with "Drawing…" showing.
      */
     private BufferedImage sketchImage( ImageState state, ImageDocument doc ) {
-        int detail = state.lineSketch() ;
-        BufferedImage ready = doc.lineSketchIfReady( detail ).orElse( null ) ;
+        int detail = state.lineSketch(), smoothness = sketchBar.smoothness() ;
+        BufferedImage ready = doc.lineSketchIfReady( detail, smoothness ).orElse( null ) ;
         if( ready != null ) {
             sketchBar.setWorking( false ) ;
             if( !sketchBar.background() ) return ready ;
@@ -508,7 +584,7 @@ public class ImagePanel extends SectionPanel {
             }
             return sketchComposite ;
         }
-        String key = System.identityHashCode( doc ) + "/" + detail ;
+        String key = System.identityHashCode( doc ) + "/" + detail + "/" + smoothness ;
         if( sketchWorker == null || !key.equals( sketchWorkerKey ) ) {
             if( sketchWorker != null ) sketchWorker.cancel( false ) ;
             sketchWorkerKey = key ;
@@ -516,7 +592,7 @@ public class ImagePanel extends SectionPanel {
             sketchWorker = new SwingWorker<>() {
                 @Override
                 protected BufferedImage doInBackground() {
-                    return doc.lineSketch( detail, this::isCancelled ).orElse( null ) ;
+                    return doc.lineSketch( detail, smoothness, this::isCancelled ).orElse( null ) ;
                 }
 
                 @Override
@@ -688,7 +764,8 @@ public class ImagePanel extends SectionPanel {
         rail.setLayout( new BoxLayout( rail, BoxLayout.Y_AXIS ) ) ;
         rail.setBorder( BorderFactory.createEmptyBorder( 6, 6, 6, 4 ) ) ;
         ButtonGroup group = new ButtonGroup() ;
-        for( Action a : List.of( pickAction, panAction, zoomToolAction, cropAction ) ) {
+        for( Action a : List.of( pickAction, panAction, zoomToolAction, cropAction,
+                                 regionToolAction, selectToolAction ) ) {
             JToggleButton b = railButton( a ) ;
             group.add( b ) ;
             rail.add( b ) ;
@@ -707,25 +784,14 @@ public class ImagePanel extends SectionPanel {
         scroll.setBorder( BorderFactory.createEmptyBorder() ) ;
         scroll.getViewport().setScrollMode( javax.swing.JViewport.BLIT_SCROLL_MODE ) ;
 
-        optionsHolder.setLayout( new BoxLayout( optionsHolder, BoxLayout.X_AXIS ) ) ;
-        optionsHolder.setVisible( false ) ;
-        JPanel west = new JPanel() ;
-        west.setLayout( new BoxLayout( west, BoxLayout.X_AXIS ) ) ;
-        rail.setAlignmentY( Component.TOP_ALIGNMENT ) ;
-        optionsHolder.setAlignmentY( Component.TOP_ALIGNMENT ) ;
-        west.add( rail ) ;
-        west.add( optionsHolder ) ;
-
-        topHolder.setLayout( new BoxLayout( topHolder, BoxLayout.Y_AXIS ) ) ;
-        topHolder.setVisible( false ) ;
-        topHolder.setBorder( BorderFactory.createMatteBorder( 0, 0, 1, 0, UIManager.getColor( "Component.borderColor" ) ) ) ;
-        JPanel centre = new JPanel( new BorderLayout() ) ;
-        centre.add( topHolder, BorderLayout.NORTH ) ;
-        centre.add( scroll, BorderLayout.CENTER ) ;
+        // The rail, the tool control panel beside it (hidden while it has no sections), then the image
+        JPanel west = new JPanel( new BorderLayout() ) ;
+        west.add( rail, BorderLayout.WEST ) ;
+        west.add( controlPanel.component(), BorderLayout.EAST ) ;
 
         JPanel p = new JPanel( new BorderLayout() ) ;
         p.add( west, BorderLayout.WEST ) ;
-        p.add( centre, BorderLayout.CENTER ) ;
+        p.add( scroll, BorderLayout.CENTER ) ;
         SampleReadout readout = new SampleReadout( model ) ;
         readout.setBorder( BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder( 1, 0, 0, 0, UIManager.getColor( "Component.borderColor" ) ),
@@ -756,6 +822,8 @@ public class ImagePanel extends SectionPanel {
         if( "Grid".equals( name ) ) return Glyph.GRID ;
         if( "Crop".equals( name ) ) return Glyph.CROP ;
         if( "Line sketch".equals( name ) ) return Glyph.SKETCH ;
+        if( "Blur / pixelate region".equals( name ) ) return Glyph.BLUR_REGION ;
+        if( "Select region".equals( name ) ) return Glyph.LASSO ;
         return Glyph.VALUE ;
     }
 
@@ -773,6 +841,8 @@ public class ImagePanel extends SectionPanel {
         zoomToolAction.putValue( Action.SELECTED_KEY, tool == zoom ) ;
         pickAction    .putValue( Action.SELECTED_KEY, tool == pick ) ;
         cropAction    .putValue( Action.SELECTED_KEY, tool == crop ) ;
+        regionToolAction  .putValue( Action.SELECTED_KEY, tool == regionTool ) ;
+        selectToolAction  .putValue( Action.SELECTED_KEY, tool == selectTool ) ;
         if( tool == crop ) beginCrop() ;
         if( wasCropping != cropping() ) {   // the canvas changes between the whole file and the cropped image
             showState( model.getImageState().orElse( null ), model.getImageDocument().orElse( null ) ) ;
@@ -780,7 +850,7 @@ public class ImagePanel extends SectionPanel {
         updateOptionsBars() ;
     }
 
-    /** A number of values was picked on the study's toolbar. */
+    /** A number of values was picked in the study's controls. */
     private void studyLevelsChosen() {
         if( studyOn() ) model.setValueStudy( study.levels() ) ;
     }
@@ -801,7 +871,7 @@ public class ImagePanel extends SectionPanel {
         ImageDocument full = model.getFullImageDocument().orElse( null ) ;
         ImageState    s    = model.getImageState().orElse( null ) ;
         if( full == null || s == null ) return ;
-        ImageState.Crop c = s.crop() ;
+        ImageOp.Crop c = s.crop() ;
         crop.begin( full.width(), full.height(),
                     c == null ? null : new java.awt.Rectangle( c.x(), c.y(), c.width(), c.height() ) ) ;
         canvas.repaint() ;
@@ -816,7 +886,7 @@ public class ImagePanel extends SectionPanel {
     private void applyCrop( java.awt.Rectangle r, boolean toFile ) {
         ImageDocument full = model.getFullImageDocument().orElse( null ) ;
         if( full == null || model.getImageState().isEmpty() ) return ;
-        ImageState.Crop c = new ImageState.Crop( r.x, r.y, r.width, r.height ) ;
+        ImageOp.Crop c = new ImageOp.Crop( r.x, r.y, r.width, r.height ) ;
         boolean whole = c.isWhole( full.width(), full.height() ) ;
         if( !toFile || whole ) {
             model.setImageCrop( whole ? null : c ) ;
@@ -831,7 +901,9 @@ public class ImagePanel extends SectionPanel {
             int answer = JOptionPane.showOptionDialog( this,
                     "Crop " + file.getName() + " to " + r.width + " × " + r.height + " px?\n"
                     + "The file is overwritten with the cropped original; this can't be undone.\n"
-                    + "(Untick Apply to file to crop only in this session.)",
+                    + "(Untick Apply to file to crop only in this session.)"
+                    + ( model.getImageState().get().pipeline().changesPixels()
+                        ? "\nBlurs and pixelation are not written: they stay as operations on the cropped file." : "" ),
                     "Crop image file", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1] ) ;
             if( answer != 0 ) return ;
         }
@@ -840,8 +912,9 @@ public class ImagePanel extends SectionPanel {
             if( file == null ) return ;
         }
         BufferedImage raster = full.cropped( r.x, r.y, r.width, r.height ).original() ;
+        Pipeline keep = model.getImageState().get().pipeline().withCrop( c ).afterCropApplied() ;   // the blurs stay on the same pixels
         selectTool( pick ) ;
-        write( raster, file, true ) ;
+        write( raster, file, keep ) ;
     }
 
     /** Crop options…: OK keeps the ratios as app preferences and shows them in the crop tool. */
@@ -853,21 +926,30 @@ public class ImagePanel extends SectionPanel {
         crop.setRatios( chosen ) ;
     }
 
-    /** Grid options…: changes show on the image as they are made; OK keeps them as app preferences. */
+    /** Grid options…: turns the grid on if it is off, and opens its section in the tool panel. */
     private void editGridOptions() {
-        GridOptions chosen = GridOptionsDialog.show( this, gridOptions, o -> {
-            if( cropping() ) crop.setGrid( o ) ;   // the crop rectangle's grid follows as well
-            else if( model.getImageState().map( ImageState::grid ).orElse( false ) ) canvas.setGrid( o ) ;
+        model.getImageState().ifPresent( s -> {
+            if( !s.grid() ) model.setImageGrid( true ) ;
         } ) ;
-        if( chosen == null ) return ;
-        gridOptions = chosen ;
-        gridOptions.save( prefs ) ;
-        crop.setGrid( chosen ) ;
+        controlPanel.reopen( "grid" ) ;
     }
 
-    /** A detail was chosen on the line sketch's strip. */
+    /** The grid's section changed its options: shown at once (on the image and the crop rectangle) and kept. */
+    private void gridOptionsChanged( GridOptions o ) {
+        gridOptions = o ;
+        gridOptions.save( prefs ) ;
+        crop.setGrid( o ) ;
+        if( !cropping() && model.getImageState().map( ImageState::grid ).orElse( false ) ) canvas.setGrid( o ) ;
+    }
+
+    /** A detail was chosen in the line sketch's controls. */
     private void sketchDetailChosen() {
         if( sketchOn() ) model.setLineSketch( sketchBar.detail() ) ;
+    }
+
+    /** True if the grid is showing (a view: it works with any tool). */
+    private boolean gridOn() {
+        return model.getImageState().map( ImageState::grid ).orElse( false ) ;
     }
 
     /** True if the line sketch is on (a view, like the value study: it works with any tool). */
@@ -881,43 +963,122 @@ public class ImagePanel extends SectionPanel {
     }
 
     /**
-     * The secondary toolbars, each a narrow column to the right of the tool
-     * rail, with a divider before each: the active tool's own (if any), then
-     * the value study's while it is on.
+     * The tool control panel's sections: the active tool's (if it has
+     * settings), then the value study's and the line sketch's while they are
+     * on (the sketch isn't shown while cropping).
      */
     private void updateOptionsBars() {
-        // Strips above the image: the active tool's (e.g. crop), then the line sketch's while it is on
-        List<JComponent> strips = new ArrayList<>() ;
-        JComponent top = activeTool == null ? null : activeTool.topBar() ;
-        if( top != null ) strips.add( top ) ;
-        if( sketchOn() && !cropping() ) strips.add( sketchBar.component() ) ;
-        if( !strips.equals( List.of( topHolder.getComponents() ) ) ) {
-            topHolder.removeAll() ;
-            for( JComponent s : strips ) {
-                s.setAlignmentX( Component.LEFT_ALIGNMENT ) ;
-                topHolder.add( s ) ;
-            }
-            topHolder.setVisible( !strips.isEmpty() ) ;
-            topHolder.revalidate() ;
-            topHolder.repaint() ;
+        List<ToolControlPanel.Section> sections = new ArrayList<>() ;
+        JComponent toolControls = activeTool == null ? null : activeTool.controls() ;
+        if( toolControls != null ) {
+            boolean ops = activeTool == regionTool || activeTool == selectTool ;
+            sections.add( ops ? new ToolControlPanel.Section( "operations", "Blur / pixelate", Glyph.BLUR_REGION, toolControls )
+                              : new ToolControlPanel.Section( "tool:" + activeTool.name(), activeTool.name(),
+                                                              activeTool == crop ? Glyph.CROP : null, toolControls ) ) ;
         }
+        if( studyOn() ) sections.add( new ToolControlPanel.Section( "study", "Value study", Glyph.VALUE_STUDY, study.component() ) ) ;
+        if( sketchOn() && !cropping() ) sections.add( new ToolControlPanel.Section( "sketch", "Line sketch", Glyph.SKETCH, sketchBar.component() ) ) ;
+        if( gridOn() ) sections.add( new ToolControlPanel.Section( "grid", "Grid", Glyph.GRID, gridControls.component() ) ) ;
+        controlPanel.show( sections ) ;
+    }
 
-        List<JComponent> bars = new ArrayList<>() ;
-        JComponent toolBar = activeTool == null ? null : activeTool.optionsBar() ;
-        if( toolBar != null ) bars.add( toolBar ) ;
-        if( studyOn() ) bars.add( study.component() ) ;
-        if( bars.equals( List.of( optionsHolder.getComponents() ) ) ) return ;   // e.g. a spinner being clicked: leave it in place
-        optionsHolder.removeAll() ;
-        for( JComponent b : bars ) {
-            b.setAlignmentY( Component.TOP_ALIGNMENT ) ;
-            b.setBorder( BorderFactory.createCompoundBorder(
-                    BorderFactory.createMatteBorder( 0, 1, 0, 0, UIManager.getColor( "Component.borderColor" ) ),
-                    BorderFactory.createEmptyBorder( 6, 6, 6, 6 ) ) ) ;
-            optionsHolder.add( b ) ;
+    // ---------------- Operations ----------------
+
+    private void applyBlur()     { model.blurImage( opsBar.sigma() ) ; }
+    private void applyPixelate() { model.pixelateImage( opsBar.block() ) ; }
+
+    /** A region tool finished a region (or, for Select region, a click: null). */
+    private void regionDrawn( RegionTool.Kind kind, Region r ) {
+        switch( kind ) {
+            case OPERATE:   // the region becomes the selection, so the sliders then adjust it; a click clears it
+                model.setImageSelection( r ) ;
+                if( r == null ) break ;
+                if( opsBar.mode() == OperationsControls.Mode.BLUR ) {
+                    if( opsBar.sigma() > 0 ) model.adjustBlur( opsBar.sigma() ) ;
+                    else statusListeners.forEach( l -> l.accept( "Selected; move the Blur slider to blur it" ) ) ;
+                }
+                else if( opsBar.block() > 1 ) model.adjustPixelate( opsBar.block() ) ;
+                else statusListeners.forEach( l -> l.accept( "Selected; move the Pixelate slider to pixelate it" ) ) ;
+                break ;
+            default:
+                model.setImageSelection( r ) ;
         }
-        optionsHolder.setVisible( !bars.isEmpty() ) ;
-        optionsHolder.revalidate() ;
-        optionsHolder.repaint() ;
+    }
+
+    /** E.g. " (cropped, 2 operations) · rendering…" for the header. */
+    private String operationsNote( ImageState state ) {
+        Pipeline p = state.pipeline() ;
+        int n = p.pixelOps().size() ;
+        List<String> parts = new ArrayList<>() ;
+        if( p.crop() != null ) parts.add( "cropped" ) ;
+        if( n > 0 ) parts.add( n + ( n == 1 ? " operation" : " operations" ) ) ;
+        String note = parts.isEmpty() ? "" : " (" + String.join( ", ", parts ) + ")" ;
+        return model.getPendingRender().isPresent() ? note + " · rendering…" : note ;
+    }
+
+    /** Brings the Blur / pixelate controls, the selection outline and the operation commands in step with the model. */
+    private void showOperations() {
+        ImageState    state = model.getImageState().orElse( null ) ;
+        boolean       ready = state != null && model.getImageDocument().isPresent() ;
+        Region        sel   = model.getImageSelection().orElse( null ) ;
+        Pipeline      p     = state == null ? Pipeline.EMPTY : state.pipeline() ;
+        opsBar.setImageReady( ready ) ;
+        opsBar.setSelection( sel != null ) ;
+        applyBlurAction    .setEnabled( ready ) ;
+        applyPixelateAction.setEnabled( ready ) ;
+        clearSelectionAction.setEnabled( sel != null ) ;
+        resetOpsAction.setEnabled( p.changesPixels() ) ;
+        var undo = model.getImageCommands() ;
+        imageUndoAction.setEnabled( undo.canUndo() ) ;
+        imageRedoAction.setEnabled( undo.canRedo() ) ;
+        imageUndoAllAction.setEnabled( undo.canUndo() ) ;
+        var st = undo.currentState() ;
+        imageUndoAction.putValue( Action.SHORT_DESCRIPTION, st.canUndo() ? st.undoName() : "Nothing to undo on the image" ) ;
+        imageRedoAction.putValue( Action.SHORT_DESCRIPTION, st.canRedo() ? st.redoName() : "Nothing to redo on the image" ) ;
+        if( !cropping() ) canvas.setSelection( sel ) ;
+    }
+
+    /**
+     * Applies the image's operations in the background if the pixels shown
+     * aren't their result yet; a newer change cancels a render under way.
+     * The model takes the result only if it is still what is wanted.
+     */
+    private void startRender() {
+        Pipeline      want = model.getPendingRender().orElse( null ) ;
+        ImageDocument full = model.getFullImageDocument().orElse( null ) ;
+        if( want == null || full == null ) {
+            if( renderer != null ) renderer.cancel( false ) ;
+            renderer  = null ;
+            rendering = null ;
+            return ;
+        }
+        if( renderer != null && want.equals( rendering ) ) return ;
+        if( renderer != null ) renderer.cancel( false ) ;
+        rendering = want ;
+        SwingWorker<ImageDocument, Void> w = new SwingWorker<>() {
+            @Override
+            protected ImageDocument doInBackground() {
+                return full.render( want, this::isCancelled ).orElse( null ) ;
+            }
+
+            @Override
+            protected void done() {
+                if( renderer != this ) return ;
+                renderer  = null ;
+                rendering = null ;
+                if( isCancelled() ) return ;
+                try {
+                    ImageDocument d = get() ;
+                    if( d != null && model.getFullImageDocument().orElse( null ) == full ) model.imageRendered( want, d ) ;
+                }
+                catch( Exception e ) {
+                    Throwable cause = e.getCause() != null ? e.getCause() : e ;
+                    statusListeners.forEach( l -> l.accept( "Could not apply the image operations: " + cause.getMessage() ) ) ;
+                }
+            }
+        } ;
+        renderer = w ;
+        w.execute() ;
     }
 
     // ---------------- Save, Save as, Export ----------------
@@ -931,10 +1092,11 @@ public class ImagePanel extends SectionPanel {
     private void updateSaveActions() {
         ImageDocument doc = model.getImageDocument().orElse( null ) ;
         extractAction.setEnabled( doc != null ) ;
-        boolean ready = doc != null && canvas.getDocument() == doc && canvas.getShown() != null && saver == null ;
+        boolean ready = doc != null && canvas.getDocument() == doc && canvas.getShown() != null && saver == null
+                        && model.getPendingRender().isEmpty() ;   // not while the operations are still being applied
         // Save needs something to save: the file already holds the original pixels
-        boolean cropped = model.getImageState().map( s -> s.crop() != null ).orElse( false ) ;
-        saveAction  .setEnabled( ready && ( canvas.getShown() != doc.original() || cropped ) ) ;
+        boolean edited = model.getImageState().map( s -> !s.pipeline().isEmpty() ).orElse( false ) ;
+        saveAction  .setEnabled( ready && ( canvas.getShown() != doc.original() || edited ) ) ;
         saveAsAction.setEnabled( ready ) ;
         exportAction.setEnabled( ready ) ;
     }
@@ -942,9 +1104,13 @@ public class ImagePanel extends SectionPanel {
     /** What is being shown, in words, for dialogs and file names. */
     private String shownDescription( ImageDocument doc ) {
         BufferedImage shown = canvas.getShown() ;
-        boolean cropped = model.getImageState().map( s -> s.crop() != null ).orElse( false ) ;
-        if( shown == doc.original() ) return cropped ? "the cropped image" : "the image" ;
-        if( sketchOn() ) return "the line sketch (detail " + sketchBar.detail() + ")"
+        Pipeline ops = model.getImageState().map( ImageState::pipeline ).orElse( Pipeline.EMPTY ) ;
+        if( shown == doc.original() ) {
+            if( ops.changesPixels() ) return "the image with its " + ( ops.crop() != null ? "crop, " : "" ) + "blurs and pixelation" ;
+            return ops.crop() != null ? "the cropped image" : "the image" ;
+        }
+        if( sketchOn() ) return "the line sketch (detail " + sketchBar.detail()
+                                + ( sketchBar.smoothness() > 0 ? ", smoothness " + sketchBar.smoothness() : "" ) + ")"
                                 + ( sketchBar.background() ? " over the faded image" : "" ) ;
         boolean grey = model.getImageState().map( ImageState::valueView ).orElse( false ) ;
         if( studyOn() ) return "the " + ( grey ? "grey " : "" ) + "value study (" + study.levels() + " values)" ;
@@ -954,9 +1120,10 @@ public class ImagePanel extends SectionPanel {
     /** A suffix for a new file's name that says what it holds, e.g. "-values3". */
     private String shownSuffix( ImageDocument doc ) {
         if( canvas.getShown() == doc.original() ) {
-            return model.getImageState().map( s -> s.crop() != null ).orElse( false ) ? "-crop" : "-copy" ;
+            Pipeline ops = model.getImageState().map( ImageState::pipeline ).orElse( Pipeline.EMPTY ) ;
+            return ops.changesPixels() ? "-edit" : ops.crop() != null ? "-crop" : "-copy" ;
         }
-        if( sketchOn() ) return "-sketch" + sketchBar.detail() ;
+        if( sketchOn() ) return "-sketch" + sketchBar.detail() + ( sketchBar.smoothness() > 0 ? "s" + sketchBar.smoothness() : "" ) ;
         if( studyOn() ) return "-values" + study.levels() ;
         return "-value" ;
     }
@@ -977,7 +1144,7 @@ public class ImagePanel extends SectionPanel {
                 + "(Export image… writes a copy instead.)",
                 "Save image", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1] ) ;
         if( answer != 0 ) return ;
-        write( canvas.getShown(), file, true ) ;
+        write( canvas.getShown(), file, Pipeline.EMPTY ) ;
     }
 
     /** Writes what is shown to a new file, which becomes the image in use. */
@@ -985,7 +1152,7 @@ public class ImagePanel extends SectionPanel {
         ImageDocument doc = model.getImageDocument().orElse( null ) ;
         if( doc == null || canvas.getShown() == null ) return ;
         File f = chooseTarget( "Save image as", doc ) ;
-        if( f != null ) write( canvas.getShown(), f, true ) ;
+        if( f != null ) write( canvas.getShown(), f, Pipeline.EMPTY ) ;
     }
 
     /** Writes a copy of what is shown; the image in use stays as it is. */
@@ -993,7 +1160,7 @@ public class ImagePanel extends SectionPanel {
         ImageDocument doc = model.getImageDocument().orElse( null ) ;
         if( doc == null || canvas.getShown() == null ) return ;
         File f = chooseTarget( "Export image", doc ) ;
-        if( f != null ) write( canvas.getShown(), f, false ) ;
+        if( f != null ) write( canvas.getShown(), f, null ) ;
     }
 
     /** Asks for a file to write to (adding .png if no image type is given); null if cancelled. */
@@ -1017,11 +1184,12 @@ public class ImagePanel extends SectionPanel {
     }
 
     /**
-     * Writes the raster in the background. With {@code adopt}, the file and
-     * those pixels then become the image in use (keeping the zoom, position,
-     * value view and sample position).
+     * Writes the raster in the background. With {@code adopt} (not null), the
+     * file and those pixels then become the image in use, with these
+     * operations on it (keeping the zoom, position, value view and sample
+     * position); null just writes a copy.
      */
-    private void write( BufferedImage raster, File file, boolean adopt ) {
+    private void write( BufferedImage raster, File file, Pipeline adopt ) {
         if( saver != null ) return ;
         saver = new SwingWorker<>() {
             @Override
@@ -1043,13 +1211,13 @@ public class ImagePanel extends SectionPanel {
                                                    StudioFrame.APP_NAME, JOptionPane.ERROR_MESSAGE ) ;
                     return ;
                 }
-                if( adopt && model.getImageState().isPresent() ) {
+                if( adopt != null && model.getImageState().isPresent() ) {
                     double[] view = captureView() ;
                     if( view != null ) pendingView = view ;
-                    model.replaceImage( ImageDocument.of( file, raster ) ) ;
+                    model.replaceImage( ImageDocument.of( file, raster ), adopt ) ;
                 }
                 updateSaveActions() ;
-                String msg = ( adopt ? "Saved " : "Exported " ) + file.getName() ;
+                String msg = ( adopt != null ? "Saved " : "Exported " ) + file.getName() ;
                 statusListeners.forEach( l -> l.accept( msg ) ) ;
             }
         } ;

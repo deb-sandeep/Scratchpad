@@ -21,6 +21,16 @@ import java.util.function.BooleanSupplier ;
  *       box): specks, short strokes and the outlines of small blobs are
  *       dropped at low detail, while long thin lines stay.</li>
  * </ul>
+ * A second setting, {@code smoothness} ({@value #MIN_SMOOTHNESS}–{@value
+ * #MAX_SMOOTHNESS}), only changes how the lines are drawn: at 0 each edge
+ * pixel is inked as found (crisp, but stepped and a little wobbly); above 0
+ * each line is traced into a path, each point is averaged with its
+ * neighbours along the line (over a wider stretch the higher the setting, so
+ * pixel steps and small wiggles straighten into flowing curves; the ends
+ * stay put), and the paths are drawn anti-aliased. Finding the edges is the
+ * slow part, so it is a separate step ({@link #edges}) whose result can be
+ * drawn ({@link #draw}) at any smoothness.
+ *
  * Sizes are relative to the image (per 1000 pixels of its longer side), so
  * a setting gives a similar drawing at any resolution, and lines are drawn
  * thicker on bigger images so they read the same when the image is fitted
@@ -29,6 +39,14 @@ import java.util.function.BooleanSupplier ;
 public final class LineSketch {
 
     public static final int MIN_DETAIL = 1, MAX_DETAIL = 10, DEFAULT_DETAIL = 5 ;
+    public static final int MIN_SMOOTHNESS = 0, MAX_SMOOTHNESS = 10, DEFAULT_SMOOTHNESS = 0 ;
+
+    /**
+     * The lines a sketch draws: {@code kept[y * width + x]} is 1 where a pixel
+     * is on a line; drawn {@code lineWidth} pixels wide. {@code scale} is the
+     * image's size per 1000 pixels of its longer side (for the smoothing's reach).
+     */
+    public record Edges( int width, int height, byte[] kept, int lineWidth, double scale ) {}
 
     /**
      * How far along the detector's range the most detailed setting goes. The
@@ -64,10 +82,22 @@ public final class LineSketch {
         private static double geo( double a, double b, double t )  { return a * Math.pow( b / a, t ) ; }
     }
 
-    /** The line sketch of an RGB image; null if cancelled. */
+    /** The line sketch of an RGB image, lines drawn as found; null if cancelled. */
     public static BufferedImage render( BufferedImage src, int detail, BooleanSupplier cancelled ) {
+        return render( src, detail, MIN_SMOOTHNESS, cancelled ) ;
+    }
+
+    /** The line sketch of an RGB image with its lines smoothed; null if cancelled. */
+    public static BufferedImage render( BufferedImage src, int detail, int smoothness, BooleanSupplier cancelled ) {
+        Edges e = edges( src, detail, cancelled ) ;
+        return e == null ? null : draw( e, smoothness, cancelled ) ;
+    }
+
+    /** The lines of the sketch at this detail (the slow part); null if cancelled. */
+    public static Edges edges( BufferedImage src, int detail, BooleanSupplier cancelled ) {
         int w = src.getWidth(), h = src.getHeight(), n = w * h ;
         Settings s = Settings.of( detail, w, h ) ;
+        double scale = Math.max( 0.5, Math.max( w, h ) / 1000.0 ) ;
 
         // 1. Lightness and two colour-opponent channels (red–green, blue–yellow), each 0–1-ish
         float[][] ch = { new float[n], new float[n], new float[n] } ;
@@ -147,7 +177,8 @@ public final class LineSketch {
                 if( ridge[i] > most ) most = ridge[i] ;
             }
         }
-        if( cancelled.getAsBoolean() || most <= 0 ) return cancelled.getAsBoolean() ? null : blank( w, h ) ;
+        if( cancelled.getAsBoolean() ) return null ;
+        if( most <= 0 ) return new Edges( w, h, new byte[n], s.lineWidth(), scale ) ;
 
         // 5. Thresholds: the stronger share of the candidates, but never below the smallest contrast
         int bins = 2048 ;
@@ -209,10 +240,22 @@ public final class LineSketch {
             if( ( start & 0xFFFF ) == 0 && cancelled.getAsBoolean() ) return null ;
         }
 
-        // 7. Draw the kept pixels as round dabs of the line width
+        for( int i = 0; i < n; i++ ) state[i] = state[i] == KEPT ? (byte) 1 : (byte) 0 ;
+        return cancelled.getAsBoolean() ? null : new Edges( w, h, state, s.lineWidth(), scale ) ;
+    }
+
+    /** Draws the lines, smoothed this much (0: each pixel as found); null if cancelled. */
+    public static BufferedImage draw( Edges e, int smoothness, BooleanSupplier cancelled ) {
+        int k = Math.max( MIN_SMOOTHNESS, Math.min( MAX_SMOOTHNESS, smoothness ) ) ;
+        return k == 0 ? drawPixels( e, cancelled ) : drawSmooth( e, k, cancelled ) ;
+    }
+
+    /** Each line pixel as a round dab of the line width. */
+    private static BufferedImage drawPixels( Edges e, BooleanSupplier cancelled ) {
+        int w = e.width(), h = e.height(), n = w * h ;
         BufferedImage out = blank( w, h ) ;
         int[] px = ( (java.awt.image.DataBufferInt) out.getRaster().getDataBuffer() ).getData() ;
-        int lw = s.lineWidth() ;
+        int lw = e.lineWidth() ;
         double rad = lw / 2.0 ;
         int reach = (int) Math.ceil( rad ) ;
         java.util.List<int[]> dab = new java.util.ArrayList<>() ;
@@ -221,8 +264,9 @@ public final class LineSketch {
                 if( lw == 1 ? dx == 0 && dy == 0 : dx * dx + dy * dy <= rad * rad ) dab.add( new int[]{ dx, dy } ) ;
             }
         }
+        byte[] kept = e.kept() ;
         for( int i = 0; i < n; i++ ) {
-            if( state[i] != KEPT ) continue ;
+            if( kept[i] == 0 ) continue ;
             int x = i % w, y = i / w ;
             for( int[] d : dab ) {
                 int xx = x + d[0], yy = y + d[1] ;
@@ -230,6 +274,171 @@ public final class LineSketch {
             }
         }
         return cancelled.getAsBoolean() ? null : out ;
+    }
+
+    /** How far along a line points are averaged at smoothness k: σ in pixels of path. */
+    static double smoothingSigma( int k, double scale ) {
+        return Math.max( 0.5, 0.8 * k * scale ) ;
+    }
+
+    /** The lines traced into paths, smoothed, and drawn anti-aliased. */
+    private static BufferedImage drawSmooth( Edges e, int k, BooleanSupplier cancelled ) {
+        java.util.List<int[]> paths = trace( e, cancelled ) ;
+        if( paths == null ) return null ;
+        int w = e.width() ;
+        double sigma = smoothingSigma( k, e.scale() ) ;
+        BufferedImage out = blank( w, e.height() ) ;
+        java.awt.Graphics2D g = out.createGraphics() ;
+        try {
+            g.setRenderingHint( java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON ) ;
+            g.setRenderingHint( java.awt.RenderingHints.KEY_STROKE_CONTROL, java.awt.RenderingHints.VALUE_STROKE_PURE ) ;
+            g.setColor( new java.awt.Color( INK ) ) ;
+            float lw = Math.max( 1.2f, e.lineWidth() ) ;   // a hair wider: anti-aliasing makes thin lines fainter
+            g.setStroke( new java.awt.BasicStroke( lw, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND ) ) ;
+            int count = 0 ;
+            for( int[] path : paths ) {
+                double[][] pts = smooth( path, w, sigma ) ;
+                double[] xs = pts[0], ys = pts[1] ;
+                if( xs.length == 1 ) {
+                    g.fill( new java.awt.geom.Ellipse2D.Double( xs[0] + 0.5 - lw / 2, ys[0] + 0.5 - lw / 2, lw, lw ) ) ;
+                    continue ;
+                }
+                java.awt.geom.Path2D.Double p = new java.awt.geom.Path2D.Double() ;
+                p.moveTo( xs[0] + 0.5, ys[0] + 0.5 ) ;   // pixel centres
+                for( int i = 1; i < xs.length; i++ ) p.lineTo( xs[i] + 0.5, ys[i] + 0.5 ) ;
+                g.draw( p ) ;
+                if( ( ++count & 1023 ) == 0 && cancelled.getAsBoolean() ) return null ;
+            }
+        }
+        finally {
+            g.dispose() ;
+        }
+        return cancelled.getAsBoolean() ? null : out ;
+    }
+
+    /**
+     * The line pixels as paths (pixel indices in order): first from each line
+     * end, then round what is left (closed loops). A path that starts or
+     * stops beside a pixel of an earlier path takes that pixel in, so
+     * branches stay joined where they meet. A closed loop is marked by
+     * repeating its first pixel at the end.
+     */
+    static java.util.List<int[]> trace( Edges e, BooleanSupplier cancelled ) {
+        int w = e.width(), h = e.height(), n = w * h ;
+        byte[] kept = e.kept() ;
+        boolean[] done = new boolean[n] ;
+        java.util.List<int[]> paths = new java.util.ArrayList<>() ;
+        int[] buf = new int[256] ;
+        for( int pass = 0; pass < 2; pass++ ) {
+            for( int start = 0; start < n; start++ ) {
+                if( kept[start] == 0 || done[start] ) continue ;
+                if( pass == 0 && neighbours( kept, w, h, start ) > 1 ) continue ;   // ends first
+                int len = 0 ;
+                int join = doneNeighbour( kept, done, w, h, start, buf, 0 ) ;
+                if( join >= 0 ) buf[len++] = join ;
+                int cur = start, pdx = 0, pdy = 0 ;
+                while( true ) {
+                    done[cur] = true ;
+                    if( len == buf.length ) buf = java.util.Arrays.copyOf( buf, len * 2 ) ;
+                    buf[len++] = cur ;
+                    int next = nextPixel( kept, done, w, h, cur, pdx, pdy ) ;
+                    if( next < 0 ) break ;
+                    pdx = next % w - cur % w ;
+                    pdy = next / w - cur / w ;
+                    cur = next ;
+                }
+                int end = doneNeighbour( kept, done, w, h, cur, buf, len ) ;
+                if( end >= 0 ) {
+                    if( len == buf.length ) buf = java.util.Arrays.copyOf( buf, len * 2 ) ;
+                    buf[len++] = end ;
+                }
+                paths.add( java.util.Arrays.copyOf( buf, len ) ) ;
+                if( ( paths.size() & 1023 ) == 0 && cancelled.getAsBoolean() ) return null ;
+            }
+        }
+        return paths ;
+    }
+
+    /** How many of a pixel's 8 neighbours are line pixels. */
+    private static int neighbours( byte[] kept, int w, int h, int i ) {
+        int x = i % w, y = i / w, c = 0 ;
+        for( int dy = -1; dy <= 1; dy++ ) for( int dx = -1; dx <= 1; dx++ ) {
+            int xx = x + dx, yy = y + dy ;
+            if( ( dx != 0 || dy != 0 ) && xx >= 0 && yy >= 0 && xx < w && yy < h && kept[yy * w + xx] != 0 ) c++ ;
+        }
+        return c ;
+    }
+
+    /**
+     * The next pixel along a line: an untraced neighbour, preferring the one
+     * that turns least from the way the path was going (side neighbours
+     * before corners at the start). -1 at the end of the line.
+     */
+    private static int nextPixel( byte[] kept, boolean[] done, int w, int h, int i, int pdx, int pdy ) {
+        int x = i % w, y = i / w, best = -1 ;
+        double bestScore = Double.MAX_VALUE ;
+        for( int dy = -1; dy <= 1; dy++ ) for( int dx = -1; dx <= 1; dx++ ) {
+            int xx = x + dx, yy = y + dy ;
+            if( ( dx == 0 && dy == 0 ) || xx < 0 || yy < 0 || xx >= w || yy >= h ) continue ;
+            int j = yy * w + xx ;
+            if( kept[j] == 0 || done[j] ) continue ;
+            double score = ( pdx == 0 && pdy == 0 ) ? Math.abs( dx ) + Math.abs( dy )            // side before corner
+                                                    : -( dx * pdx + dy * pdy ) / Math.hypot( dx, dy ) ;   // least turn
+            if( score < bestScore ) { bestScore = score ; best = j ; }
+        }
+        return best ;
+    }
+
+    /**
+     * A traced neighbour of pixel i that isn't one of the path's own last few
+     * pixels (buf[0..len)), to join to; -1 if none.
+     */
+    private static int doneNeighbour( byte[] kept, boolean[] done, int w, int h, int i, int[] buf, int len ) {
+        int x = i % w, y = i / w ;
+        for( int dy = -1; dy <= 1; dy++ ) for( int dx = -1; dx <= 1; dx++ ) {
+            int xx = x + dx, yy = y + dy ;
+            if( ( dx == 0 && dy == 0 ) || xx < 0 || yy < 0 || xx >= w || yy >= h ) continue ;
+            int j = yy * w + xx ;
+            if( kept[j] == 0 || !done[j] ) continue ;
+            boolean own = false ;
+            for( int k = Math.max( 0, len - 4 ); k < len && !own; k++ ) own = buf[k] == j ;
+            if( !own ) return j ;
+        }
+        return -1 ;
+    }
+
+    /**
+     * A path's points averaged with their neighbours along it (Gaussian
+     * weights, σ in points). An open path's ends stay put: near them the
+     * window shrinks to stay balanced. A closed loop (first point repeated at
+     * the end) wraps round.
+     */
+    static double[][] smooth( int[] path, int w, double sigma ) {
+        int len = path.length ;
+        boolean closed = len > 3 && path[0] == path[len - 1] ;
+        int m = closed ? len - 1 : len ;
+        double[] x = new double[m], y = new double[m] ;
+        for( int i = 0; i < m; i++ ) { x[i] = path[i] % w ; y[i] = path[i] / w ; }
+        int r = (int) Math.ceil( 2.5 * sigma ) ;
+        double[] wt = new double[r + 1] ;
+        for( int d = 0; d <= r; d++ ) wt[d] = Math.exp( -d * d / ( 2 * sigma * sigma ) ) ;
+        double[] sx = new double[closed ? m + 1 : m], sy = new double[sx.length] ;
+        boolean wrap = closed && m > 2 * r + 1 ;
+        for( int i = 0; i < m; i++ ) {
+            int reach = wrap ? r : Math.min( r, Math.min( i, m - 1 - i ) ) ;
+            double ax = 0, ay = 0, ws = 0 ;
+            for( int d = -reach; d <= reach; d++ ) {
+                int j = wrap ? Math.floorMod( i + d, m ) : i + d ;
+                double c = wt[Math.abs( d )] ;
+                ax += c * x[j] ;
+                ay += c * y[j] ;
+                ws += c ;
+            }
+            sx[i] = ax / ws ;
+            sy[i] = ay / ws ;
+        }
+        if( closed ) { sx[m] = sx[0] ; sy[m] = sy[0] ; }
+        return new double[][]{ sx, sy } ;
     }
 
     /**

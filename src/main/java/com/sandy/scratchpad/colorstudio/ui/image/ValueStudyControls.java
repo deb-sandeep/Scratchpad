@@ -23,19 +23,19 @@ import java.util.Locale ;
 import java.util.prefs.Preferences ;
 
 /**
- * The value study's settings, shown as a secondary toolbar under the image
- * header while the study is on. The study shows the image split into a few
+ * The value study's settings, a section of the tool control panel while
+ * the study is on. The study shows the image split into a few
  * value groups (3 by default: dark, midtone, light), each drawn flat in the
  * median colour of its pixels; the Value view toggle draws them in greys.
  * It is a view, not a tool, so it works with any tool (e.g. Pick).
  *
- * The bar picks the number of groups and shows each group's colour and
+ * It picks the number of groups and shows each group's colour and
  * share of the image. The swatches are toggles (any number at once): the
  * chosen groups are outlined on the image. Whether the study is on and its number of values are
  * part of the session; the last number used is also remembered as an app
  * preference, for turning the study on in a new session.
  */
-public class ValueStudyBar {
+public class ValueStudyControls {
 
     public static final int MIN_LEVELS = 2, MAX_LEVELS = 9, DEFAULT_LEVELS = 3 ;
     private static final String PREF_LEVELS = "valueStudyLevels" ;
@@ -57,7 +57,7 @@ public class ValueStudyBar {
      * @param prefs    where the number of groups is remembered
      * @param onChange called on the EDT when the number of groups changes
      */
-    public ValueStudyBar( Preferences prefs, Runnable onChange ) {
+    public ValueStudyControls( Preferences prefs, Runnable onChange ) {
         this.prefs    = prefs ;
         this.onChange = onChange ;
         this.levels   = Math.max( MIN_LEVELS, Math.min( MAX_LEVELS, prefs.getInt( PREF_LEVELS, DEFAULT_LEVELS ) ) ) ;
@@ -122,7 +122,7 @@ public class ValueStudyBar {
             for( int i = groups.size() - 1; i >= 0; i-- ) {   // lightest at the top
                 ValueStudy.Group g = groups.get( i ) ;
                 final int index = i ;
-                JToggleButton l = new JToggleButton( Math.round( g.share() * 100 ) + "%" ) ;
+                JToggleButton l = new JToggleButton( names.get( i ) + " · " + Math.round( g.share() * 100 ) + "%" ) ;
                 l.putClientProperty( FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON ) ;
                 l.putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
                 l.setFocusable( false ) ;
@@ -152,21 +152,13 @@ public class ValueStudyBar {
     }
 
     /**
-     * A narrow column: "Values", the 2–9 buttons in a two-column grid (to
-     * save height), then the groups' swatches, lightest at the top like a
-     * value scale.
+     * The Value study section of the tool control panel: "Number of values"
+     * with the 2–9 buttons in two rows, then the groups' swatches, lightest
+     * at the top like a value scale, each with its name and share.
      */
     private JPanel buildBar() {
-        JPanel p = new JPanel() ;
-        p.setLayout( new BoxLayout( p, BoxLayout.Y_AXIS ) ) ;
-        p.setBorder( BorderFactory.createEmptyBorder( 6, 6, 6, 6 ) ) ;
-        JLabel title = small( "Values" ) ;
-        title.setAlignmentX( Component.CENTER_ALIGNMENT ) ;
-        p.add( title ) ;
-        p.add( Box.createVerticalStrut( 4 ) ) ;
-        JPanel grid = new JPanel( new java.awt.GridLayout( 0, 2, 2, 2 ) ) ;
+        JPanel grid = new JPanel( new java.awt.GridLayout( 0, 4, 2, 2 ) ) ;
         grid.setOpaque( false ) ;
-        grid.setAlignmentX( Component.CENTER_ALIGNMENT ) ;
         ButtonGroup group = new ButtonGroup() ;
         for( int n = MIN_LEVELS; n <= MAX_LEVELS; n++ ) {
             final int count = n ;
@@ -181,20 +173,17 @@ public class ValueStudyBar {
             buttons.add( b ) ;
             grid.add( b ) ;
         }
-        grid.setMaximumSize( grid.getPreferredSize() ) ;
-        p.add( grid ) ;
-        p.add( Box.createVerticalStrut( 8 ) ) ;
-        JSeparator sep = new JSeparator( SwingConstants.HORIZONTAL ) ;
-        sep.setMaximumSize( new Dimension( Integer.MAX_VALUE, 2 ) ) ;
-        p.add( sep ) ;
-        p.add( Box.createVerticalStrut( 8 ) ) ;
         swatches = new JPanel() ;
         swatches.setOpaque( false ) ;
         swatches.setLayout( new BoxLayout( swatches, BoxLayout.Y_AXIS ) ) ;
-        swatches.setAlignmentX( Component.CENTER_ALIGNMENT ) ;
-        p.add( swatches ) ;
-        p.add( Box.createVerticalGlue() ) ;
-        return p ;
+        return ToolControlPanel.rows(
+                ToolControlPanel.small( "Number of values" ),
+                ToolControlPanel.gap( 4 ),
+                ToolControlPanel.fill( grid ),
+                ToolControlPanel.gap( 10 ),
+                ToolControlPanel.caption( "Groups, lightest first (click to outline)" ),
+                ToolControlPanel.gap( 4 ),
+                swatches ) ;
     }
 
     /** The user picked a number of values. */

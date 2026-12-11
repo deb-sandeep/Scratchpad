@@ -20,7 +20,7 @@ import java.awt.BorderLayout ;
 import java.awt.Component ;
 
 /**
- * Column 2, bottom: the mixing pane. The board (wells and mixing zone) on
+ * Column 2, bottom left (beside the custom palette): the mixing pane. The board (wells and mixing zone) on
  * the left, the result and its explanation on the right. The header holds
  * the mixing model and Clear; the target strip and search sit above the board.
  */

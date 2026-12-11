@@ -33,8 +33,11 @@ import java.util.List ;
  *   "results": { recipes, beforeSearch, lastFilled }   the last search, or null
  *   "layout":  { theme, column1Fraction, column3Width, inspectorHeight, imageFraction,
  *                imageZoom, imageCentreX, imageCentreY, hiddenPanels, imageMaximized },
- *   "image":   { path, valueView, valueStudy, grid, crop: { x, y, width, height }, lineSketch, sampleX, sampleY }
- *              or null; zoom and position are in "layout"; grid, crop and lineSketch absent in older sessions }
+ *   "image":   { path, valueView, valueStudy, grid, crop: { x, y, width, height }, lineSketch, sampleX, sampleY,
+ *                ops: [ { op: "blur", sigma, region }, { op: "pixelate", block, region }, … ] }
+ *              or null; zoom and position are in "layout"; grid, crop, lineSketch and ops absent in older sessions;
+ *              an op's region is { rect: [x, y, w, h] } or { lasso: [x1, y1, x2, y2, …] } in the file's pixels,
+ *              absent for the whole image }
  * </pre>
  *
  * Plain data only: the UI turns it into model state and back.
@@ -124,12 +127,18 @@ public final class SessionFile {
      * and colour are app preferences), the crop (the rectangle of the file's
      * pixels in use; null or absent for none: the file itself is never
      * changed by it), the line sketch's detail (null or absent when off),
-     * and the eyedropper's last sample (pixels of the cropped image; null
-     * for none). The
-     * operations list comes with M8.
+     * the eyedropper's last sample (pixels of the cropped image; null
+     * for none), and the operations after the crop, in order (null or
+     * absent for none).
      */
     public record ImageData( String path, boolean valueView, Integer valueStudy, Boolean grid, CropData crop,
-                             Integer lineSketch, Integer sampleX, Integer sampleY ) {
+                             Integer lineSketch, Integer sampleX, Integer sampleY, List<OpData> ops ) {
+
+        /** No operations besides the crop. */
+        public ImageData( String path, boolean valueView, Integer valueStudy, Boolean grid, CropData crop,
+                          Integer lineSketch, Integer sampleX, Integer sampleY ) {
+            this( path, valueView, valueStudy, grid, crop, lineSketch, sampleX, sampleY, null ) ;
+        }
 
         /** Without a line sketch. */
         public ImageData( String path, boolean valueView, Integer valueStudy, Boolean grid, CropData crop,
@@ -156,6 +165,17 @@ public final class SessionFile {
 
     /** A rectangle of the image file's pixels. */
     public record CropData( int x, int y, int width, int height ) {}
+
+    /**
+     * One image operation: "blur" with sigma, or "pixelate" with block, over
+     * a region or (region null) the whole image.
+     */
+    @JsonInclude( JsonInclude.Include.NON_NULL )
+    public record OpData( String op, Double sigma, Integer block, RegionData region ) {}
+
+    /** A rectangle [x, y, width, height] or a lasso [x1, y1, x2, y2, …], in the image file's pixels; one of the two. */
+    @JsonInclude( JsonInclude.Include.NON_NULL )
+    public record RegionData( List<Integer> rect, List<Integer> lasso ) {}
 
     public record Part( String id, int parts ) {}
 
@@ -270,7 +290,7 @@ public final class SessionFile {
     private static ImageData image( ImageData d, java.util.function.UnaryOperator<String> path ) {
         if( d == null || d.path() == null || d.path().isBlank() ) return null ;
         return new ImageData( path.apply( d.path() ), d.valueView(), d.valueStudy(), d.grid(), d.crop(),
-                              d.lineSketch(), d.sampleX(), d.sampleY() ) ;
+                              d.lineSketch(), d.sampleX(), d.sampleY(), d.ops() ) ;
     }
 
     /** "study.session.json" → "study". */

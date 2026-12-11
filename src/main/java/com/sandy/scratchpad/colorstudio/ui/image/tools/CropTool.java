@@ -1,6 +1,7 @@
 package com.sandy.scratchpad.colorstudio.ui.image.tools;
 
 import com.formdev.flatlaf.FlatClientProperties ;
+import com.sandy.scratchpad.colorstudio.ui.image.ToolControlPanel ;
 import com.sandy.scratchpad.colorstudio.ui.image.CropRatios.Ratio ;
 import com.sandy.scratchpad.colorstudio.ui.common.Icons ;
 import com.sandy.scratchpad.colorstudio.ui.common.Icons.Glyph ;
@@ -39,10 +40,11 @@ import java.util.List ;
  * With a preset aspect ratio only the corner handles show, and they scale
  * the rectangle without changing its shape; Free also has edge handles.
  *
- * The tool's bar, above the image, picks Free or a preset ratio (and turns
+ * The tool's controls, in the tool control panel, pick Free or a preset ratio (and turns
  * a ratio on its side), shows the size, and applies the crop: logically (the session
  * remembers it; the file is unchanged) or, with "Apply to file", to the
- * image file itself. Double-clicking inside the rectangle also applies it.
+ * image file itself. Double-clicking inside the rectangle, or Enter, also
+ * applies it; Escape cancels.
  * The rectangle is kept in the full image's pixels.
  */
 public class CropTool implements CanvasTool {
@@ -77,6 +79,7 @@ public class CropTool implements CanvasTool {
     private double anchorX, anchorY ;   // the fixed corner / edge, or the grab offset when moving
 
     private JPanel    bar ;
+    private JPanel    ratioGrid ;   // Free and the presets
     private JLabel    sizeLabel ;
     private JToggleButton turnButton ;
     private JCheckBox toFile ;
@@ -133,7 +136,7 @@ public class CropTool implements CanvasTool {
     public void setRatios( List<Ratio> ratios ) {
         this.ratios = ratios ;
         if( ratio != null && !ratios.contains( ratio ) ) ratio = null ;
-        if( bar != null ) fillRatioButtons() ;
+        if( ratioGrid != null ) fillRatioButtons() ;
         showChoice() ;
     }
 
@@ -156,78 +159,85 @@ public class CropTool implements CanvasTool {
     // ---------------- The bar ----------------
 
     @Override
-    public JComponent topBar() {
+    public JComponent controls() {
         if( bar == null ) buildBar() ;
         return bar ;
     }
 
     /**
-     * A strip above the image (it wraps onto a second row when the panel is
-     * narrow): Free and the preset ratios, each with an icon of its shape;
-     * Turn and Crop options…; Whole and the crop's size; then Apply to file,
-     * Crop and Cancel.
+     * The Crop section of the tool control panel: Free and the preset
+     * ratios, each with an icon of its shape; Turn, Crop options… and Whole
+     * image, with the crop's size; Apply to file; then Crop and Cancel.
      */
     private JPanel buildBar() {
-        JPanel p = new JPanel( new WrapLayout( java.awt.FlowLayout.LEFT, 2, 2 ) ) ;
-        p.setBorder( BorderFactory.createEmptyBorder( 2, 4, 2, 4 ) ) ;
-
-        bar = p ;   // fillRatioButtons puts them in it
+        ratioGrid = new JPanel( new java.awt.GridLayout( 0, 2, 2, 2 ) ) ;
+        ratioGrid.setOpaque( false ) ;
         fillRatioButtons() ;
-        p.add( divider() ) ;
 
         turnButton = iconButton( new JToggleButton( "Turn" ), Glyph.ROTATE, "Turn the ratio on its side (e.g. 4:3 → 3:4)" ) ;
         turnButton.addActionListener( e -> {
             turned = turnButton.isSelected() ;
-            bar.repaint() ;   // the shapes turn too
+            ratioGrid.repaint() ;   // the shapes turn too
             reshape() ;
         } ) ;
-        p.add( turnButton ) ;
         JButton edit = iconButton( new JButton( "Crop options…" ), Glyph.OPTIONS, "Add, remove or reorder the preset aspect ratios" ) ;
         edit.addActionListener( e -> host.editCropRatios() ) ;
-        p.add( edit ) ;
-
-        p.add( divider() ) ;
         JButton whole = iconButton( new JButton( "Whole image" ), Glyph.FIT, "Select the whole image (then Crop to remove the crop)" ) ;
         whole.addActionListener( e -> selectWhole() ) ;
-        p.add( whole ) ;
-        sizeLabel = small( "" ) ;
+        sizeLabel = ToolControlPanel.small( "" ) ;
         sizeLabel.setToolTipText( "The size of the crop, in the image's pixels" ) ;
-        sizeLabel.setBorder( BorderFactory.createEmptyBorder( 0, 2, 0, 4 ) ) ;
-        p.add( sizeLabel ) ;
 
-        p.add( divider() ) ;
         toFile = new JCheckBox( "Apply to file" ) ;
         toFile.setName( "Apply to file" ) ;
         toFile.putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
         toFile.setFocusable( false ) ;
         toFile.setToolTipText( "<html>On: crop the image file itself (it is overwritten; this can't be undone).<br>"
                                + "Off: the crop is only remembered in the session; the file is unchanged.</html>" ) ;
-        p.add( toFile ) ;
         JButton apply = new JButton( "Crop", Icons.of( Glyph.CROP ) ) ;
         apply.setName( "Crop" ) ;
         apply.putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
         apply.setFocusable( false ) ;
         apply.setMargin( new Insets( 2, 6, 2, 8 ) ) ;
-        apply.setToolTipText( "Crop the image to the rectangle (double-clicking inside it does the same)" ) ;
+        apply.setToolTipText( "Crop the image to the rectangle (Enter, or double-clicking inside it, does the same)" ) ;
         apply.addActionListener( e -> apply() ) ;
-        p.add( apply ) ;
-        JButton cancel = iconButton( new JButton( "Cancel" ), Glyph.CLOSE, "Leave the crop as it was and go back to Pick" ) ;
+        JButton cancel = new JButton( "Cancel" ) ;
+        cancel.setName( "Cancel" ) ;
+        cancel.putClientProperty( FlatClientProperties.STYLE_CLASS, "small" ) ;
+        cancel.setFocusable( false ) ;
+        cancel.setToolTipText( "Leave the crop as it was and go back to Pick (Esc)" ) ;
         cancel.addActionListener( e -> host.cancelCrop() ) ;
-        p.add( cancel ) ;
+        JPanel buttons = new JPanel( new java.awt.GridLayout( 1, 2, 4, 0 ) ) ;
+        buttons.setOpaque( false ) ;
+        buttons.add( apply ) ;
+        buttons.add( cancel ) ;
+
+        bar = ToolControlPanel.rows(
+                ToolControlPanel.small( "Aspect ratio" ),
+                ToolControlPanel.gap( 4 ),
+                ToolControlPanel.fill( ratioGrid ),
+                ToolControlPanel.gap( 4 ),
+                ToolControlPanel.spread( ToolControlPanel.line( turnButton, edit, whole ), sizeLabel ),
+                ToolControlPanel.gap( 8 ),
+                ToolControlPanel.fill( toFile ),
+                ToolControlPanel.gap( 6 ),
+                ToolControlPanel.fill( buttons ) ) ;
         showChoice() ;
-        return p ;
+        return bar ;
     }
 
     /** (Re)makes Free and the preset buttons, at the start of the bar. */
     private void fillRatioButtons() {
-        for( AbstractButton b : ratioButtons ) bar.remove( b ) ;
+        ratioGrid.removeAll() ;
         ratioButtons.clear() ;
         ButtonGroup group = new ButtonGroup() ;
-        JToggleButton free = iconButton( new JToggleButton( "Free" ), Glyph.FREEFORM, "Any shape: drag the edges or corners" ) ;
+        JToggleButton free = toolbarStyle( new JToggleButton( "Free", Icons.of( Glyph.FREEFORM ) ) ) ;
+        free.setName( "Free" ) ;
+        free.setIconTextGap( 3 ) ;
+        free.setToolTipText( "Any shape: drag the edges or corners" ) ;
         free.addActionListener( e -> choose( null ) ) ;
         group.add( free ) ;
         ratioButtons.add( free ) ;
-        bar.add( free, 0 ) ;
+        ratioGrid.add( free ) ;
         for( Ratio r : ratios ) {
             JToggleButton b = toolbarStyle( new JToggleButton( r.name(), new ShapeIcon( r ) ) ) ;
             b.setName( r.name() ) ;
@@ -237,11 +247,11 @@ public class CropTool implements CanvasTool {
                               : r.name() + ": aspect ratio " + r.proportions() ) ;
             b.addActionListener( e -> choose( r ) ) ;
             group.add( b ) ;
-            bar.add( b, ratioButtons.size() ) ;
+            ratioGrid.add( b ) ;
             ratioButtons.add( b ) ;
         }
-        bar.revalidate() ;
-        bar.repaint() ;
+        ratioGrid.revalidate() ;
+        ratioGrid.repaint() ;
     }
 
     /** Shows the chosen ratio, turn and size in the bar. */
@@ -324,6 +334,21 @@ public class CropTool implements CanvasTool {
         w = imageW ;
         h = imageH ;
         changed() ;
+    }
+
+    /** Enter applies the crop. */
+    @Override
+    public boolean enter( ImageCanvas canvas ) {
+        if( imageW == 0 ) return false ;
+        apply() ;
+        return true ;
+    }
+
+    /** Escape leaves the crop as it was. */
+    @Override
+    public boolean escape( ImageCanvas canvas ) {
+        host.cancelCrop() ;
+        return true ;
     }
 
     private void apply() {

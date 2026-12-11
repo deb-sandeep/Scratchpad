@@ -7,6 +7,9 @@ import com.sandy.scratchpad.colorstudio.core.mixing.OptimalMixSearch ;
 import com.sandy.scratchpad.colorstudio.core.palette.ColorRef ;
 import com.sandy.scratchpad.colorstudio.core.palette.CustomPalette ;
 import com.sandy.scratchpad.colorstudio.core.palette.Ingredient ;
+import com.sandy.scratchpad.colorstudio.image.pipeline.ImageOp ;
+import com.sandy.scratchpad.colorstudio.image.pipeline.Pipeline ;
+import com.sandy.scratchpad.colorstudio.image.region.Region ;
 import com.sandy.scratchpad.colorstudio.io.PaletteFile ;
 import com.sandy.scratchpad.colorstudio.io.SessionFile ;
 import com.sandy.scratchpad.colorstudio.io.SessionFile.Session ;
@@ -265,7 +268,79 @@ public class SessionDocument {
                                                                                              s.crop().width(), s.crop().height() ),
                                           s.sketchOn() ? s.lineSketch() : null,
                                           s.sample() == null ? null : s.sample().x(),
-                                          s.sample() == null ? null : s.sample().y() ) ;
+                                          s.sample() == null ? null : s.sample().y(),
+                                          opsData( s.pipeline() ) ) ;
+    }
+
+    /** The operations after the crop, for the session file; null for none. */
+    static List<SessionFile.OpData> opsData( Pipeline p ) {
+        if( !p.changesPixels() ) return null ;
+        List<SessionFile.OpData> out = new ArrayList<>() ;
+        for( ImageOp op : p.pixelOps() ) {
+            if( op instanceof ImageOp.GlobalBlur b )          out.add( new SessionFile.OpData( "blur", b.sigma(), null, null ) ) ;
+            else if( op instanceof ImageOp.GlobalPixelate x ) out.add( new SessionFile.OpData( "pixelate", null, x.block(), null ) ) ;
+            else if( op instanceof ImageOp.RegionBlur b )     out.add( new SessionFile.OpData( "blur", b.sigma(), null, regionData( b.region() ) ) ) ;
+            else if( op instanceof ImageOp.RegionPixelate x ) out.add( new SessionFile.OpData( "pixelate", null, x.block(), regionData( x.region() ) ) ) ;
+        }
+        return out ;
+    }
+
+    private static SessionFile.RegionData regionData( Region r ) {
+        if( r instanceof Region.Rect q ) return new SessionFile.RegionData( List.of( q.x(), q.y(), q.width(), q.height() ), null ) ;
+        List<Integer> xy = new ArrayList<>() ;
+        for( Region.Point pt : ( (Region.Lasso) r ).points() ) {
+            xy.add( pt.x() ) ;
+            xy.add( pt.y() ) ;
+        }
+        return new SessionFile.RegionData( null, xy ) ;
+    }
+
+    /**
+     * The operations from a session file: the crop, then the others in order.
+     * Anything unreadable (an unknown kind, a value out of range, a broken
+     * region) is left out rather than failing the whole session.
+     */
+    static Pipeline pipeline( SessionFile.CropData cd, List<SessionFile.OpData> ops ) {
+        Pipeline p = Pipeline.EMPTY ;
+        if( cd != null && cd.x() >= 0 && cd.y() >= 0 && cd.width() > 0 && cd.height() > 0 ) {   // checked against the image once it loads
+            p = p.withCrop( new ImageOp.Crop( cd.x(), cd.y(), cd.width(), cd.height() ) ) ;
+        }
+        for( SessionFile.OpData d : ops == null ? List.<SessionFile.OpData>of() : ops ) {
+            try {
+                ImageOp op = op( d ) ;
+                if( op != null ) p = p.with( op ) ;
+            }
+            catch( IllegalArgumentException | NullPointerException e ) {
+                // left out
+            }
+        }
+        return p ;
+    }
+
+    private static ImageOp op( SessionFile.OpData d ) {
+        if( d == null || d.op() == null ) return null ;
+        Region r = d.region() == null ? null : region( d.region() ) ;
+        if( d.region() != null && r == null ) return null ;
+        switch( d.op() ) {
+            case "blur":
+                return r == null ? new ImageOp.GlobalBlur( d.sigma() ) : new ImageOp.RegionBlur( r, d.sigma() ) ;
+            case "pixelate":
+                return r == null ? new ImageOp.GlobalPixelate( d.block() ) : new ImageOp.RegionPixelate( r, d.block() ) ;
+            default:
+                return null ;
+        }
+    }
+
+    private static Region region( SessionFile.RegionData d ) {
+        if( d.rect() != null && d.rect().size() == 4 ) {
+            return new Region.Rect( d.rect().get( 0 ), d.rect().get( 1 ), d.rect().get( 2 ), d.rect().get( 3 ) ) ;
+        }
+        if( d.lasso() != null && d.lasso().size() >= 6 && d.lasso().size() % 2 == 0 ) {
+            List<Region.Point> pts = new ArrayList<>() ;
+            for( int i = 0; i < d.lasso().size(); i += 2 ) pts.add( new Region.Point( d.lasso().get( i ), d.lasso().get( i + 1 ) ) ) ;
+            return new Region.Lasso( pts ) ;
+        }
+        return null ;
     }
 
     private static List<SessionFile.Part> parts( List<Ingredient> recipe ) {
@@ -372,11 +447,8 @@ public class SessionDocument {
             boolean grid = Boolean.TRUE.equals( img.grid() ) ;
             int sketch = img.lineSketch() == null || img.lineSketch() <= 0 ? 0
                        : Math.min( com.sandy.scratchpad.colorstudio.image.filter.LineSketch.MAX_DETAIL, img.lineSketch() ) ;
-            SessionFile.CropData cd = img.crop() ;
-            ImageState.Crop crop = cd != null && cd.x() >= 0 && cd.y() >= 0 && cd.width() > 0 && cd.height() > 0
-                                   ? new ImageState.Crop( cd.x(), cd.y(), cd.width(), cd.height() ) : null ;   // checked against the image once it loads
-            model.restoreImage( new ImageState( new File( img.path() ), img.valueView(), study, grid, crop,
-                                                sketch, sample ) ) ;
+            model.restoreImage( new ImageState( new File( img.path() ), img.valueView(), study, grid,
+                                                pipeline( img.crop(), img.ops() ), sketch, sample ) ) ;
         }
     }
 

@@ -38,7 +38,7 @@ public final class StudioActions {
         UNDO, REDO,
         THEME_LIGHT, THEME_DARK,
         PANEL_COLOUR_SPACE, PANEL_INSPECTOR, PANEL_IMAGE, PANEL_MIXING, PANEL_PALETTE,
-        SHOW_ALL_PANELS, MAXIMIZE_IMAGE, TOOLBAR,
+        SHOW_ALL_PANELS, MAXIMIZE_IMAGE,
         EXIT, ABOUT
     }
 
@@ -57,7 +57,6 @@ public final class StudioActions {
         void togglePanel( StudioPanel p ) ;
         void showAllPanels() ;
         void toggleImageMaximized() ;
-        void toggleToolBar() ;
     }
 
     private static final int MENU = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx() ;
@@ -128,9 +127,11 @@ public final class StudioActions {
         model.addListener( e -> { if( e instanceof ModelEvent.TargetChanged ) followTarget.run() ; } ) ;
         search.addListener( s -> followTarget.run() ) ;
 
-        Action undo = define( Id.UNDO, "Undo", key( KeyEvent.VK_Z, MENU ),         () -> model.getCommands().undo() ) ;
-        Action redo = define( Id.REDO, "Redo", key( KeyEvent.VK_Z, MENU | SHIFT ), () -> model.getCommands().redo() ) ;
-        followUndoState( undo, redo, model.getCommands().currentState() ) ;
+        // Undo / Redo work on the image's operations after an image edit (or while the image is being
+        // worked on), else on the active palette: see StudioModel.getUndoStack
+        Action undo = define( Id.UNDO, "Undo", key( KeyEvent.VK_Z, MENU ),         () -> model.getUndoStack().undo() ) ;
+        Action redo = define( Id.REDO, "Redo", key( KeyEvent.VK_Z, MENU | SHIFT ), () -> model.getUndoStack().redo() ) ;
+        followUndoState( undo, redo, model.getUndoStack().currentState() ) ;
         model.addListener( e -> {
             if( e instanceof ModelEvent.UndoStateChanged s ) followUndoState( undo, redo, s ) ;
         } ) ;
@@ -152,9 +153,6 @@ public final class StudioActions {
         max.putValue( Action.SHORT_DESCRIPTION, "Hide the other panels and give the image the whole window" ) ;
         Icons.withIcon( max, Glyph.MAXIMIZE ) ;
         showPanels( PanelVisibility.ALL ) ;
-        Action bar = define( Id.TOOLBAR, "Main toolbar", null, host::toggleToolBar ) ;
-        bar.putValue( Action.SHORT_DESCRIPTION, "Show or hide the toolbar at the top of the window" ) ;
-        bar.putValue( Action.SELECTED_KEY, true ) ;
 
         define( Id.EXIT,  "Exit",                  key( KeyEvent.VK_Q, MENU ), host::requestExit ) ;
         define( Id.ABOUT, "About Color Studio",    null,                       host::showAbout ) ;
@@ -212,11 +210,6 @@ public final class StudioActions {
         max.putValue( Action.SHORT_DESCRIPTION, v.maximized() ? "Bring back the other panels"
                                                               : "Hide the other panels and give the image the whole window" ) ;
         max.putValue( Action.SMALL_ICON, Icons.of( v.maximized() ? Glyph.UNMAXIMIZE : Glyph.MAXIMIZE ) ) ;
-    }
-
-    /** Ticks Main toolbar in the View menu when the toolbar is showing. */
-    public void showToolBar( boolean visible ) {
-        get( Id.TOOLBAR ).putValue( Action.SELECTED_KEY, visible ) ;
     }
 
     // ---------------- Internals ----------------

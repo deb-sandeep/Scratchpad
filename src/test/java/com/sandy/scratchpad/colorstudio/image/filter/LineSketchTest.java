@@ -101,4 +101,51 @@ public class LineSketchTest {
             assertEquals( sigma, Math.sqrt( variance ), 0.35 * sigma + 0.3 ) ;
         }
     }
+
+    @Test
+    public void smoothingStraightensStepsAndKeepsTheEnds() {
+        // A staircase along x: y goes 0,0,1,1,0,0,1,1… (a wobbly horizontal line), 40 pixels
+        int w = 50 ;
+        int[] path = new int[40] ;
+        for( int i = 0; i < path.length; i++ ) path[i] = ( ( i / 2 ) % 2 + 5 ) * w + i + 5 ;
+        double[][] p = LineSketch.smooth( path, w, 3 ) ;
+        assertEquals( 5, p[0][0], 1e-9 ) ;                         // the ends stay put
+        assertEquals( 44, p[0][39], 1e-9 ) ;
+        double spread = 0 ;
+        for( int i = 8; i < 32; i++ ) spread = Math.max( spread, Math.abs( p[1][i] - 5.5 ) ) ;
+        assertTrue( "the wobble mostly averages out: " + spread, spread < 0.15 ) ;
+    }
+
+    @Test
+    public void aRingTracesAsOneClosedPath() {
+        int w = 20, h = 20 ;
+        byte[] kept = new byte[w * h] ;
+        for( int i = 4; i <= 14; i++ ) {                           // a square outline
+            kept[4 * w + i] = kept[14 * w + i] = kept[i * w + 4] = kept[i * w + 14] = 1 ;
+        }
+        java.util.List<int[]> paths = LineSketch.trace( new LineSketch.Edges( w, h, kept, 1, 1 ), () -> false ) ;
+        assertEquals( 1, paths.size() ) ;
+        int[] ring = paths.get( 0 ) ;
+        assertEquals( 41, ring.length ) ;                          // 40 pixels, the first repeated to close it
+        assertEquals( ring[0], ring[ring.length - 1] ) ;
+    }
+
+    @Test
+    public void smoothLinesFollowTheSameEdgesAntiAliased() {
+        BufferedImage img = scene() ;
+        LineSketch.Edges e = LineSketch.edges( img, 5, () -> false ) ;
+        BufferedImage crisp = LineSketch.draw( e, 0, () -> false ), smooth = LineSketch.draw( e, 6, () -> false ) ;
+        int w = img.getWidth(), h = img.getHeight(), inkedCrisp = 0, near = 0, grey = 0 ;
+        for( int y = 0; y < h; y++ ) for( int x = 0; x < w; x++ ) {
+            if( ( smooth.getRGB( x, y ) & 0xFF ) < 0x80 && ( crisp.getRGB( x, y ) & 0xFF ) < 0x80 ) near++ ;
+            if( ( crisp.getRGB( x, y ) & 0xFF ) < 0x80 ) inkedCrisp++ ;
+            int b = smooth.getRGB( x, y ) & 0xFF ;
+            if( b > 0x30 && b < 0xF0 ) grey++ ;
+        }
+        assertTrue( inkedCrisp > 0 ) ;
+        assertTrue( "the smooth lines mostly lie on the crisp ones", near > inkedCrisp / 2 ) ;
+        assertTrue( "anti-aliased", grey > 0 ) ;
+        assertNull( LineSketch.draw( e, 6, () -> true ) ) ;
+        assertEquals( crisp.getRGB( 10, 10 ), LineSketch.render( img, 5, () -> false ).getRGB( 10, 10 ) ) ;
+    }
 }

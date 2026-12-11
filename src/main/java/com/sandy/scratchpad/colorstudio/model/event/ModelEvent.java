@@ -82,13 +82,20 @@ public sealed interface ModelEvent {
                           boolean canRestore ) implements ModelEvent {}
 
     /**
-     * The reference image changed: another file, none, the value view, or its
-     * pixels finished loading.
+     * The reference image changed: another file, none, the value view, its
+     * operations, or its pixels finished loading or rendering.
      *
      * @param state    the image's state, or null for no image
      * @param document the loaded pixels, or null while loading (or with no image)
      */
     record ImageChanged( ImageState state, ImageDocument document ) implements ModelEvent {}
+
+    /**
+     * The selected region of the image changed.
+     *
+     * @param region the selection in the file's pixels, or null for none
+     */
+    record ImageSelectionChanged( com.sandy.scratchpad.colorstudio.image.region.Region region ) implements ModelEvent {}
 
     /** The eyedropper sample changed. @param sample the sample, or null for none */
     record ImageSampleChanged( ImageSample sample ) implements ModelEvent {}

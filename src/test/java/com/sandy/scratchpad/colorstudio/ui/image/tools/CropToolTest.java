@@ -40,7 +40,7 @@ public class CropToolTest {
 
     /** Clicks the column's button with this text. */
     private void click( String text ) {
-        AbstractButton b = find( tool.topBar(), text ) ;
+        AbstractButton b = find( tool.controls(), text ) ;
         assertNotNull( text, b ) ;
         b.doClick() ;
     }
@@ -78,7 +78,7 @@ public class CropToolTest {
     @Test
     public void aRatioKeepsItsShapeWhileTheCornersScale() {
         tool.begin( 400, 300, new Rectangle( 0, 0, 400, 300 ) ) ;     // 4:3 already: chosen for it
-        tool.topBar() ;
+        tool.controls() ;
         click( "1:1" ) ;
         Rectangle sq = tool.crop() ;
         assertEquals( sq.width, sq.height ) ;
@@ -111,7 +111,7 @@ public class CropToolTest {
     @Test
     public void cropAndDoubleClickApply() {
         tool.begin( 400, 300, new Rectangle( 10, 10, 100, 100 ) ) ;
-        tool.topBar() ;
+        tool.controls() ;
         click( "Crop" ) ;
         assertEquals( new Rectangle( 10, 10, 100, 100 ), applied.get( 0 )[0] ) ;
         assertEquals( false, applied.get( 0 )[1] ) ;
@@ -122,9 +122,9 @@ public class CropToolTest {
     @Test
     public void aCropOfAPresetShapeSelectsThatPreset() {
         tool.begin( 400, 300, new Rectangle( 0, 0, 300, 200 ) ) ;   // 3:2
-        tool.topBar() ;
-        assertTrue( find( tool.topBar(), "3:2" ).isSelected() ) ;
+        tool.controls() ;
+        assertTrue( find( tool.controls(), "3:2" ).isSelected() ) ;
         tool.setRatios( List.of( new Ratio( 1, 1 ) ) ) ;               // that preset removed: Free
-        assertTrue( find( tool.topBar(), "Free" ).isSelected() ) ;
+        assertTrue( find( tool.controls(), "Free" ).isSelected() ) ;
     }
 }

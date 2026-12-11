@@ -48,7 +48,7 @@ import java.util.Comparator ;
 import java.util.List ;
 
 /**
- * Column 3: the custom palette. Rows can be sorted by θ, r or the order they
+ * Column 2, bottom right (beside the mixing pane): the custom palette. Rows can be sorted by θ, r or the order they
  * were added; in "added" order they can be dragged to reorder. Rows also
  * drag to the mixing pane, and a colour dragged here from the wheel joins
  * the palette. Click a row

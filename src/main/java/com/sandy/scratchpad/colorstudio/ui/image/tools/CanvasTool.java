@@ -26,17 +26,28 @@ public interface CanvasTool {
 
     Cursor cursor() ;
 
-    /** The tool's own toolbar, laid out as a narrow vertical column beside the tool rail while it is active; null for none. */
-    default JComponent optionsBar() { return null ; }
-
-    /** The tool's own toolbar, laid out as a horizontal strip above the image while it is active; null for none. */
-    default JComponent topBar() { return null ; }
+    /**
+     * The tool's settings: the body of its section in the tool control
+     * panel, shown while it is active (laid out in rows down a narrow
+     * column, see {@code ToolControlPanel}); null for none. The same
+     * component each time.
+     */
+    default JComponent controls() { return null ; }
 
     default void pressed( ImageCanvas canvas, MouseEvent e )  {}
     default void dragged( ImageCanvas canvas, MouseEvent e )  {}
     default void released( ImageCanvas canvas, MouseEvent e ) {}
     /** The pointer moved with no button down (e.g. to change the cursor over something grabbable). */
     default void moved( ImageCanvas canvas, MouseEvent e )    {}
+
+    /** Enter was pressed over the image (e.g. apply a crop). @return true if the tool used it */
+    default boolean enter( ImageCanvas canvas )  { return false ; }
+
+    /** Escape was pressed over the image (e.g. cancel a crop, drop a half-drawn region). @return true if the tool used it */
+    default boolean escape( ImageCanvas canvas ) { return false ; }
+
+    /** The tool stops being the active one (e.g. drop a half-drawn region). */
+    default void deactivated( ImageCanvas canvas ) {}
 
     /** Draws the tool's own marks over the image (in canvas coordinates; image pixel × zoom), e.g. a crop rectangle. */
     default void paint( ImageCanvas canvas, Graphics2D g )    {}

@@ -1,6 +1,7 @@
 package com.sandy.scratchpad.colorstudio.ui.image;
 
 import com.sandy.scratchpad.colorstudio.image.ImageDocument ;
+import com.sandy.scratchpad.colorstudio.image.region.Region ;
 import com.sandy.scratchpad.colorstudio.model.ImageSample ;
 import com.sandy.scratchpad.colorstudio.image.sampling.Sampler ;
 import com.sandy.scratchpad.colorstudio.ui.image.tools.CanvasTool ;
@@ -31,7 +32,7 @@ import java.util.function.Consumer ;
 /**
  * Draws the reference image at a zoom level inside a scroll pane, with the
  * eyedropper's sample marked, and hands the left mouse button to the active
- * {@link CanvasTool}. The middle button, or Shift + left drag with any tool,
+ * {@link CanvasTool}, with the selected region outlined. The middle button, or Shift + left drag with any tool,
  * pans; the wheel scrolls, and with Ctrl / Cmd zooms around the pointer.
  *
  * Above 100% pixels are drawn as crisp squares; below, from a smoothly
@@ -53,6 +54,8 @@ public class ImageCanvas extends JComponent implements Scrollable {
     private BufferedImage overlayCache ;  // the last overlay drawn, and where
     private String        overlayCacheKey ;
     private GridOptions   grid ;         // drawn over the image; null for none
+    private Region        selection ;    // outlined over the image (file pixels); null for none
+    private int           originX, originY ;   // the file pixel shown at the image's (0, 0): the crop's corner
     private double        zoom = 1 ;
     private boolean       fit  = true ;  // follow the viewport's size until the user zooms
     private CanvasTool    tool ;
@@ -77,7 +80,8 @@ public class ImageCanvas extends JComponent implements Scrollable {
                     setCursor( java.awt.Cursor.getPredefinedCursor( java.awt.Cursor.MOVE_CURSOR ) ) ;
                     return ;
                 }
-                if( SwingUtilities.isLeftMouseButton( e ) && tool != null ) tool.pressed( ImageCanvas.this, e ) ;
+                requestFocusInWindow() ;   // for Enter / Escape, and so Undo knows the image is being worked on
+                if( SwingUtilities.isLeftMouseButton( e ) && tool != null ) tool.pressed( ImageCanvas.this, local( e ) ) ;
             }
 
             @Override
@@ -89,12 +93,12 @@ public class ImageCanvas extends JComponent implements Scrollable {
                     panFrom = now ;
                     return ;
                 }
-                if( SwingUtilities.isLeftMouseButton( e ) && tool != null ) tool.dragged( ImageCanvas.this, e ) ;
+                if( SwingUtilities.isLeftMouseButton( e ) && tool != null ) tool.dragged( ImageCanvas.this, local( e ) ) ;
             }
 
             @Override
             public void mouseMoved( MouseEvent e ) {
-                if( doc != null && panFrom == null && tool != null ) tool.moved( ImageCanvas.this, e ) ;
+                if( doc != null && panFrom == null && tool != null ) tool.moved( ImageCanvas.this, local( e ) ) ;
             }
 
             @Override
@@ -104,7 +108,7 @@ public class ImageCanvas extends JComponent implements Scrollable {
                     setCursor( tool == null ? null : tool.cursor() ) ;
                     return ;
                 }
-                if( doc != null && SwingUtilities.isLeftMouseButton( e ) && tool != null ) tool.released( ImageCanvas.this, e ) ;
+                if( doc != null && SwingUtilities.isLeftMouseButton( e ) && tool != null ) tool.released( ImageCanvas.this, local( e ) ) ;
             }
 
             @Override
@@ -122,6 +126,17 @@ public class ImageCanvas extends JComponent implements Scrollable {
         addMouseMotionListener( mouse ) ;
         addMouseWheelListener( mouse ) ;
 
+        // Enter and Escape go to the tool (apply / cancel a crop, drop a half-drawn region)
+        setFocusable( true ) ;
+        getInputMap( WHEN_FOCUSED ).put( javax.swing.KeyStroke.getKeyStroke( java.awt.event.KeyEvent.VK_ENTER, 0 ), "tool-enter" ) ;
+        getInputMap( WHEN_FOCUSED ).put( javax.swing.KeyStroke.getKeyStroke( java.awt.event.KeyEvent.VK_ESCAPE, 0 ), "tool-escape" ) ;
+        getActionMap().put( "tool-enter", new javax.swing.AbstractAction() {
+            @Override public void actionPerformed( java.awt.event.ActionEvent e ) { if( tool != null && doc != null ) tool.enter( ImageCanvas.this ) ; }
+        } ) ;
+        getActionMap().put( "tool-escape", new javax.swing.AbstractAction() {
+            @Override public void actionPerformed( java.awt.event.ActionEvent e ) { if( tool != null && doc != null ) tool.escape( ImageCanvas.this ) ; }
+        } ) ;
+
         // Trackpad pinch (macOS): zoom about the pointer, like ⌘ + scroll
         PinchZoom.install( this, m -> {
             if( doc == null ) return ;
@@ -129,15 +144,47 @@ public class ImageCanvas extends JComponent implements Scrollable {
         } ) ;
     }
 
+    // ---------------- Centring ----------------
+    //
+    // When the image is smaller than the view it is drawn in the middle. All
+    // "canvas coordinates" in this class's API (toImage, toCanvas, the
+    // events the tools get, what they paint) are measured from the image's
+    // top-left corner, so nothing else needs to know about the margin: the
+    // events are shifted as they come in and the painting as it goes out.
+
+    /** The empty margin left of (and above) the image, when it is narrower (shorter) than the view. */
+    int marginX() {
+        return doc == null ? 0 : Math.max( 0, ( getWidth() - getPreferredSize().width ) / 2 ) ;
+    }
+
+    int marginY() {
+        return doc == null ? 0 : Math.max( 0, ( getHeight() - getPreferredSize().height ) / 2 ) ;
+    }
+
+    /** The event, its point measured from the image's corner. */
+    private MouseEvent local( MouseEvent e ) {
+        int mx = marginX(), my = marginY() ;
+        if( mx == 0 && my == 0 ) return e ;
+        return new MouseEvent( e.getComponent(), e.getID(), e.getWhen(), e.getModifiersEx(),
+                               e.getX() - mx, e.getY() - my, e.getXOnScreen(), e.getYOnScreen(),
+                               e.getClickCount(), e.isPopupTrigger(), e.getButton() ) ;
+    }
+
     // ---------------- Content ----------------
 
-    /** Shows this image (null for none); fits it to the view. */
+    /**
+     * Shows this image (null for none). A new image is fitted to the view;
+     * a new render of the same one (same file and size, e.g. after a blur)
+     * keeps the zoom and position.
+     */
     public void setDocument( ImageDocument d, BufferedImage toShow ) {
-        boolean same = d != null && d == doc ;
-        if( !same ) scaled = null ;
+        boolean same    = d != null && d == doc ;
+        boolean sameFit = d != null && doc != null && d.width() == doc.width() && d.height() == doc.height()
+                          && java.util.Objects.equals( d.source(), doc.source() ) ;
+        if( !same && !sameFit ) scaled = null ;
         doc = d ;
         setShown( toShow ) ;
-        if( !same ) {
+        if( !same && !sameFit ) {
             fit = true ;
             SwingUtilities.invokeLater( this::fitIfFollowing ) ;
         }
@@ -187,12 +234,45 @@ public class ImageCanvas extends JComponent implements Scrollable {
         repaint() ;
     }
 
+    /** A region to outline over the image (file pixels; not part of the image); null for none. */
+    public void setSelection( Region r ) {
+        if( java.util.Objects.equals( selection, r ) ) return ;
+        selection = r ;
+        repaint() ;
+    }
+
+    public Region getSelection() {
+        return selection ;
+    }
+
+    /** The file pixel shown at the image's top-left corner: the crop's corner, or (0, 0). */
+    public void setOrigin( int x, int y ) {
+        if( x == originX && y == originY ) return ;
+        originX = x ;
+        originY = y ;
+        repaint() ;
+    }
+
+    public int originX() { return originX ; }
+    public int originY() { return originY ; }
+
+    /** File coordinates (fractional) of a canvas point. */
+    public double[] toFileCoords( Point p ) {
+        return new double[]{ p.x / zoom + originX, p.y / zoom + originY } ;
+    }
+
+    /** Canvas coordinates of a file position. */
+    public java.awt.geom.Point2D toCanvas( double fileX, double fileY ) {
+        return new java.awt.geom.Point2D.Double( ( fileX - originX ) * zoom, ( fileY - originY ) * zoom ) ;
+    }
+
     public void setSample( ImageSample s ) {
         sample = s ;
         repaint() ;
     }
 
     public void setTool( CanvasTool t ) {
+        if( tool != null && tool != t ) tool.deactivated( this ) ;
         tool = t ;
         setCursor( t == null ? null : t.cursor() ) ;
     }
@@ -240,8 +320,9 @@ public class ImageCanvas extends JComponent implements Scrollable {
     }
 
     /**
-     * Sets the zoom, keeping the image point under {@code at} (canvas
-     * coordinates; null = the view's centre) where it is.
+     * Sets the zoom, keeping the image point under {@code at} (this
+     * component's own coordinates, margin included; null = the view's
+     * centre) where it is.
      */
     public void zoomTo( double z, Point at ) {
         if( doc == null ) return ;
@@ -249,7 +330,7 @@ public class ImageCanvas extends JComponent implements Scrollable {
         fit = false ;
         Rectangle view = visible() ;
         Point anchor = at != null ? at : new Point( view.x + view.width / 2, view.y + view.height / 2 ) ;
-        double ix = anchor.x / zoom, iy = anchor.y / zoom ;            // image point under the anchor
+        double ix = ( anchor.x - marginX() ) / zoom, iy = ( anchor.y - marginY() ) / zoom ;   // image point under the anchor
         int    vx = anchor.x - view.x, vy = anchor.y - view.y ;        // where the anchor is in the view
         setZoomValue( z ) ;
         scrollTo( (int) Math.round( ix * zoom ) - vx, (int) Math.round( iy * zoom ) - vy ) ;
@@ -259,7 +340,8 @@ public class ImageCanvas extends JComponent implements Scrollable {
     public double[] viewCentre() {
         if( doc == null ) return new double[]{ 0.5, 0.5 } ;
         Rectangle v = visible() ;
-        return new double[]{ ( v.x + v.width / 2.0 ) / zoom / doc.width(), ( v.y + v.height / 2.0 ) / zoom / doc.height() } ;
+        return new double[]{ ( v.x + v.width / 2.0 - marginX() ) / zoom / doc.width(),
+                             ( v.y + v.height / 2.0 - marginY() ) / zoom / doc.height() } ;
     }
 
     /** Zooms to z (0 = fit) and centres the view on (cx, cy), fractions of the image. */
@@ -357,6 +439,7 @@ public class ImageCanvas extends JComponent implements Scrollable {
             return ;
         }
         int w = (int) Math.round( doc.width() * zoom ), h = (int) Math.round( doc.height() * zoom ) ;
+        g.translate( marginX(), marginY() ) ;   // centred in a bigger view; from here on, image-corner coordinates
 
         if( zoom >= 1 ) {
             // Only the visible part, each pixel a crisp square
@@ -381,6 +464,7 @@ public class ImageCanvas extends JComponent implements Scrollable {
         }
         paintOverlay( g, w, h ) ;
         paintGrid( g, w, h ) ;
+        paintSelection( g ) ;
         paintSample( g ) ;
         if( tool != null ) tool.paint( this, g ) ;
         g.dispose() ;
@@ -426,6 +510,33 @@ public class ImageCanvas extends JComponent implements Scrollable {
         finally {
             gg.dispose() ;
         }
+    }
+
+    /** Draws a region's outline over the image: a dotted line, black and white dots in turn, so it shows on any colour. */
+    public void paintRegion( Graphics2D g, java.awt.Shape fileShape ) {
+        java.awt.geom.AffineTransform t = new java.awt.geom.AffineTransform() ;
+        t.scale( zoom, zoom ) ;
+        t.translate( -originX, -originY ) ;
+        java.awt.Shape s = t.createTransformedShape( fileShape ) ;
+        Graphics2D gg = (Graphics2D) g.create() ;
+        try {
+            gg.setRenderingHint( RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON ) ;
+            float[] dots = { 0.01f, 5f } ;   // round-capped zero-length dashes: dots 5 px apart
+            gg.setStroke( new BasicStroke( 2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10f, dots, 0f ) ) ;
+            gg.setColor( Color.BLACK ) ;
+            gg.draw( s ) ;
+            gg.setStroke( new BasicStroke( 2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10f, dots, 2.5f ) ) ;
+            gg.setColor( Color.WHITE ) ;
+            gg.draw( s ) ;
+        }
+        finally {
+            gg.dispose() ;
+        }
+    }
+
+    private void paintSelection( Graphics2D g ) {
+        if( selection == null || doc == null ) return ;
+        paintRegion( g, selection.shape() ) ;
     }
 
     private static final int TICK = 7 ;   // length of the marker's ticks

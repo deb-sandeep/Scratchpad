@@ -5,6 +5,8 @@ import com.sandy.scratchpad.colorstudio.image.analysis.ColourClusters ;
 import com.sandy.scratchpad.colorstudio.image.filter.LineSketch ;
 import com.sandy.scratchpad.colorstudio.image.filter.ValueStudy ;
 import com.sandy.scratchpad.colorstudio.image.filter.ValueView ;
+import com.sandy.scratchpad.colorstudio.image.pipeline.Pipeline ;
+import com.sandy.scratchpad.colorstudio.image.pipeline.PipelineRenderer ;
 import com.sandy.scratchpad.colorstudio.image.sampling.Sampler ;
 
 import javax.imageio.ImageIO ;
@@ -26,7 +28,9 @@ import java.util.function.BooleanSupplier ;
  * from it (the value view and the last value study). The way into the image subsystem for the
  * rest of the app.
  *
- * The pixels are never changed: operations (M8) will be renders on top.
+ * The pixels are never changed: operations (crop, blur, pixelate) are
+ * renders on top, through {@link #render(Pipeline, BooleanSupplier)}, each
+ * result an ImageDocument of its own (with its own value view and studies).
  * Loading and rendering are synchronous; the UI runs them in the background.
  */
 public final class ImageDocument {
@@ -38,8 +42,14 @@ public final class ImageDocument {
     private volatile ValueStudy    study ;   // the last value study made
     private volatile List<ColourClusters.Cluster> clusters ;   // the last clusters made, and their k
     private volatile int           clustersK ;
-    private volatile BufferedImage sketch ;          // the last line sketch made, and its detail
-    private volatile int           sketchDetail ;
+    private volatile LineSketch.Edges edges ;        // the last sketch's lines, and their detail
+    private volatile int              edgesDetail ;
+    private volatile BufferedImage sketch ;          // the last line sketch drawn, its detail and smoothness
+    private volatile int           sketchDetail, sketchSmoothness ;
+    private PipelineRenderer       renderer ;        // made on first use
+    private final java.util.Map<Pipeline, ImageDocument> rendered =
+            new java.util.LinkedHashMap<>( 8, 0.75f, true ) ;   // the last few results, kept with their own renders
+    private static final int KEEP_RENDERED = 4 ;
 
     private ImageDocument( File source, BufferedImage original ) {
         this.source   = source ;
@@ -82,6 +92,56 @@ public final class ImageDocument {
         return new ImageDocument( source, part ) ;
     }
 
+    // ---------------- Operations ----------------
+
+    /**
+     * The image with these operations applied, as a document of its own
+     * (same source file). An empty pipeline gives this document. Slow for
+     * a large image with blurs or pixelation: run it in the background.
+     *
+     * @return the result, or empty if cancelled
+     * @throws IllegalArgumentException if the pipeline's crop doesn't fit this image
+     */
+    public Optional<ImageDocument> render( Pipeline p, BooleanSupplier cancelled ) {
+        ImageDocument ready = renderIfReady( p ).orElse( null ) ;
+        if( ready != null ) return Optional.of( ready ) ;
+        BufferedImage img = renderer().render( p, cancelled ) ;
+        if( img == null ) return Optional.empty() ;
+        return Optional.of( keep( p, img ) ) ;
+    }
+
+    /**
+     * The image with these operations applied if that can be had at once:
+     * made before (and still kept), or only a crop.
+     */
+    public Optional<ImageDocument> renderIfReady( Pipeline p ) {
+        if( p.isEmpty() ) return Optional.of( this ) ;
+        synchronized( rendered ) {
+            ImageDocument d = rendered.get( p ) ;
+            if( d != null ) return Optional.of( d ) ;
+        }
+        return renderer().renderIfReady( p ).map( img -> keep( p, img ) ) ;
+    }
+
+    private synchronized PipelineRenderer renderer() {
+        if( renderer == null ) renderer = new PipelineRenderer( original ) ;
+        return renderer ;
+    }
+
+    private ImageDocument keep( Pipeline p, BufferedImage img ) {
+        synchronized( rendered ) {
+            ImageDocument d = rendered.get( p ) ;
+            if( d != null && d.original == img ) return d ;
+            d = new ImageDocument( source, img ) ;
+            rendered.put( p, d ) ;
+            java.util.Iterator<Pipeline> it = rendered.keySet().iterator() ;
+            while( rendered.size() > KEEP_RENDERED && it.hasNext() ) {
+                if( !it.next().equals( p ) ) it.remove() ;
+            }
+            return d ;
+        }
+    }
+
     public File source() {
         return source ;
     }
@@ -117,24 +177,38 @@ public final class ImageDocument {
 
     /**
      * The image as line art at this level of detail
-     * ({@link LineSketch#MIN_DETAIL}–{@link LineSketch#MAX_DETAIL}); the last
-     * one made is kept. Empty if cancelled.
+     * ({@link LineSketch#MIN_DETAIL}–{@link LineSketch#MAX_DETAIL}) and
+     * smoothness; the last one drawn is kept, and so are its lines, so a new
+     * smoothness at the same detail is only a redraw. Empty if cancelled.
      */
-    public Optional<BufferedImage> lineSketch( int detail, BooleanSupplier cancelled ) {
-        BufferedImage s = lineSketchIfReady( detail ).orElse( null ) ;
+    public Optional<BufferedImage> lineSketch( int detail, int smoothness, BooleanSupplier cancelled ) {
+        BufferedImage s = lineSketchIfReady( detail, smoothness ).orElse( null ) ;
         if( s != null ) return Optional.of( s ) ;
-        s = LineSketch.render( original, detail, cancelled ) ;
+        LineSketch.Edges e ;
+        synchronized( this ) {
+            e = edges != null && edgesDetail == detail ? edges : null ;
+        }
+        if( e == null ) {
+            e = LineSketch.edges( original, detail, cancelled ) ;
+            if( e == null ) return Optional.empty() ;
+            synchronized( this ) {
+                edges       = e ;
+                edgesDetail = detail ;
+            }
+        }
+        s = LineSketch.draw( e, smoothness, cancelled ) ;
         if( s == null ) return Optional.empty() ;
         synchronized( this ) {
-            sketch       = s ;
-            sketchDetail = detail ;
+            sketch           = s ;
+            sketchDetail     = detail ;
+            sketchSmoothness = smoothness ;
         }
         return Optional.of( s ) ;
     }
 
-    /** The line sketch at this detail, if it has been made. */
-    public synchronized Optional<BufferedImage> lineSketchIfReady( int detail ) {
-        return sketch != null && sketchDetail == detail ? Optional.of( sketch ) : Optional.empty() ;
+    /** The line sketch at this detail and smoothness, if it has been drawn. */
+    public synchronized Optional<BufferedImage> lineSketchIfReady( int detail, int smoothness ) {
+        return sketch != null && sketchDetail == detail && sketchSmoothness == smoothness ? Optional.of( sketch ) : Optional.empty() ;
     }
 
     /**
