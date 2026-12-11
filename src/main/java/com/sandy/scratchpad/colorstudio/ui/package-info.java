@@ -1,6 +1,0 @@
-/**
- * Swing user interface. Reads {@code model}, changes it only through
- * commands. Every menu and toolbar control is backed by one shared Action
- * from {@link com.sandy.scratchpad.colorstudio.ui.StudioActions}.
- */
-package com.sandy.scratchpad.colorstudio.ui;
